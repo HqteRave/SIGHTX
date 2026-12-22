@@ -8,7 +8,7 @@
 
 Windows x64 · Rust · Один EXE · [MIT](LICENSE)
 
-[**Скачать SIGHTX 0.6.5**](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.5/SIGHTX-0.6.5-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [Сборка](#сборка)
+[**Скачать SIGHTX 0.6.6**](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.6/SIGHTX-0.6.6-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [Сборка](#сборка)
 
 </div>
 
@@ -19,9 +19,15 @@ Windows x64 · Rust · Один EXE · [MIT](LICENSE)
 <img src="docs/editor.png" width="53%" alt="Редактор с разметкой центра и списком эскизов">
 </div>
 
+## Что изменилось в 0.6.6
+
+Исправили краткие рывки при нажатии и отпускании ПКМ. В тесте STALZONE с работающей записью Otkatiki за 87 нажатий Windows ни разу не переключила режим вывода кадров.
+
+[Результаты замеров](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.6) · [SHA-256 версии 0.6.6](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.6/SHA256SUMS.txt)
+
 ## Первый запуск
 
-1. Скачайте EXE из [релиза](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.5) и запустите его. Установка и WebView2 не требуются.
+1. Скачайте EXE из [релиза](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.6) и запустите его. Установка и WebView2 не требуются.
 2. В **Настройках** выберите монитор и API игры — DirectX 12, Vulkan или OpenGL.
 3. На вкладке **Прицел** настройте форму, размер и цвет. Для импорта выберите **Настройки → Добавить пресет PNG**.
 4. Переключитесь в игру. Если прицела нет, проверьте API и нажмите **F8**.
@@ -49,7 +55,7 @@ Windows x64 · Rust · Один EXE · [MIT](LICENSE)
 
 ## Как работает показ
 
-SIGHTX использует отдельное прозрачное окно Windows. При изменении прицела программа обновляет растровое изображение. Для показа и скрытия используется уже готовое изображение.
+SIGHTX использует отдельное прозрачное окно Windows. При изменении прицела программа обновляет растровое изображение. При удержании ПКМ окно остаётся на месте. Рисунок прицела заменяется прозрачным изображением с одним чёрным пикселем непрозрачностью 1/255. Это помогает Windows сохранить текущий режим вывода кадров.
 
 Выбор API служит фильтром. В STALZONE программа ищет запись `Renderer ready` в журнале текущего запуска `%APPDATA%\EXBO\runtime\stalcraft\logs\client.log`. Для других игр определяется единственный распознанный графический загрузчик. Этот способ приблизительный. При несовпадении или неопределённом API прицел скрывается.
 
@@ -81,10 +87,10 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 
 Если нашли ошибку или хотите предложить улучшение, напишите мне в **Discord** — `hqterave`. Если сообщаете о баге, расскажите, что вы делали и что произошло. Так мне будет проще повторить ошибку и исправить её.
 
-## Проверка в VirusTotal
+## Архив проверки VirusTotal для 0.6.5
 
 На момент проверки **ни один из 70 антивирусных движков** не отметил файл `SIGHTX-0.6.5-x64.exe` как вредоносный. Результат относится только к этой сборке и не гарантирует полной безопасности.
 
-[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1) · [Сверить SHA-256 релиза](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.5/SHA256SUMS.txt)
+[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1) · [SHA-256 версии 0.6.5](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.5/SHA256SUMS.txt)
 
 [![Результат проверки SIGHTX 0.6.5 в VirusTotal — 0 из 70](docs/virustotal-0.6.5.png)](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1)
