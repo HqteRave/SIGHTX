@@ -1,0 +1,31 @@
+[package]
+name = "sightx"
+version = "0.6.5"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+raw-window-handle = "0.6"
+serde = {version="1",features=["derive","rc"]}
+serde_json = "1"
+image = {version="0.25",default-features=false,features=["png"]}
+egui = {version="0.31",default-features=false}
+egui-winit = {version="0.31",default-features=false}
+winit = {version="0.30",default-features=false,features=["rwh_06"]}
+winreg = "0.55"
+rfd = "0.15"
+windows-sys = {version="0.59",features=["Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_Threading","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Input_KeyboardAndMouse","Win32_System_LibraryLoader","Win32_Storage_FileSystem"]}
+[profile.release]
+strip=true
+lto="thin"
+codegen-units=8
+
+
+
+[dev-dependencies]
+wgpu = { version="24", default-features=false, features=["dx12","wgsl","webgl"] }
+pollster = "0.4"
+
+[build-dependencies]
+resvg = {version="0.45", default-features=false}
+image = {version="0.25",default-features=false,features=["png"]}

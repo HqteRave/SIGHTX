@@ -1,0 +1,16 @@
+/target/
+/dist/
+/.tools/
+/data/
+/test-data/
+/backups/
+*.exe
+*.log
+*.pdb
+.env*
+session.json
+library.json
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

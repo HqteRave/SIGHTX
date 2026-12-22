@@ -1,0 +1,604 @@
+use super::*;
+fn frame(app: &mut Studio, events: Vec<Event>) {
+    let ctx = app.ctx.clone();
+    let input = RawInput {
+        screen_rect: Some(r(0., 0., 594., 724.)),
+        events,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| {
+        CentralPanel::default()
+            .frame(Frame::NONE)
+            .show(ctx, |ui| app.draw(ui));
+    });
+}
+fn tap(app: &mut Studio, x: f32, y: f32) {
+    let pos = pos2(x, y);
+    let mouse = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(
+        app,
+        vec![Event::PointerMoved(pos), mouse(true), mouse(false)],
+    );
+    frame(app, vec![]);
+}
+fn probe(app: &Studio) -> Option<Api> {
+    use crate::worker::{Cmd, Notice};
+    app.worker.tx.send(Cmd::Probe).unwrap();
+    loop {
+        match app
+            .worker
+            .rx
+            .recv_timeout(std::time::Duration::from_secs(12))
+            .unwrap()
+        {
+            Notice::Pixels(api, im) => {
+                assert_eq!(im.as_raw(), app.c.render().as_raw());
+                return api;
+            }
+            Notice::Error => panic!("overlay update failed"),
+            _ => (),
+        }
+    }
+}
+#[test]
+fn apply_drawings_and_reopen_library() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-profiles/apply");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    files::save(&path, &Config::default()).unwrap();
+    std::fs::write(dir.join("library.json"), "[]").unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    app.page = 1;
+    app.c.visible = false;
+    frame(&mut app, vec![]);
+    tap(&mut app, 249., 391.);
+    assert!(app.draft.image[(10, 10)][3] > 0, "center cell");
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.page, 0);
+    assert_eq!(app.c.preset, "custom");
+    assert!(app.c.visible);
+    probe(&app);
+    tap(&mut app, 172., 97.);
+    tap(&mut app, 271., 391.);
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.c.pixels.iter().filter(|p| **p).count(), 2);
+    assert_eq!(app.library.items.len(), 2);
+    probe(&app);
+    let mut fixture = image::RgbaImage::new(20, 20);
+    fixture[(10, 10)] = image::Rgba([255; 4]);
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    fixture
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let png = files::png(bytes.into_inner()).unwrap();
+    app.use_sight(png);
+    app.save();
+    drop(app);
+    let mut app = Studio::new(Context::default(), path, true);
+    assert_eq!(app.c.preset, "png");
+    assert_eq!(app.c.recent.len(), 3);
+    assert_eq!(app.library.items.len(), 3);
+    probe(&app);
+    frame(&mut app, vec![]);
+    tap(&mut app, 300., 650.);
+    assert_eq!(app.page, 0);
+    tap(&mut app, 389., 650.);
+    assert_eq!(app.page, 4);
+    tap(&mut app, 168., 298.);
+    assert_eq!(app.c.preset, "custom");
+    probe(&app);
+}
+#[test]
+fn filter_switch_preserves_overlay_pixels() {
+    let mut app = Studio::new(
+        Context::default(),
+        PathBuf::from("target/test-profiles/gpu-switch/session.json"),
+        true,
+    );
+    for api in [Api::Dx12, Api::Vulkan, Api::OpenGl, Api::Dx12] {
+        app.c.api = api;
+        app.changed();
+        assert_eq!(probe(&app), Some(api))
+    }
+}
+#[test]
+fn drag_each_button_is_one_undo_step() {
+    let mut app = isolated("strokes");
+    app.page = 1;
+    frame(&mut app, vec![]);
+    for button in [PointerButton::Primary, PointerButton::Secondary] {
+        let start = pos2(51., 391.);
+        let end = pos2(359., 391.);
+        let event = |pos, pressed| Event::PointerButton {
+            button,
+            pos,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(
+            &mut app,
+            vec![Event::PointerMoved(start), event(start, true)],
+        );
+        frame(&mut app, vec![Event::PointerMoved(end)]);
+        frame(&mut app, vec![event(end, false)]);
+        assert_eq!(app.draft.empty(), button == PointerButton::Secondary);
+    }
+    tap(&mut app, 522., 296.);
+    assert_eq!(app.draft.image.pixels().filter(|p| p[3] != 0).count(), 15);
+    tap(&mut app, 522., 296.);
+    assert!(app.draft.empty());
+}
+#[test]
+fn disabled_slot_does_not_reappear_after_relaunch() {
+    let mut app = isolated("removed");
+    app.use_sight(Sight::standard(1));
+    app.use_sight(Sight::standard(2));
+    frame(&mut app, vec![]);
+    right(&mut app, 50., 576.);
+    tap(&mut app, 90., 591.);
+    assert_eq!(app.c.recent.len(), 1);
+    assert_eq!(app.c.preset, "circle");
+    assert!(app.c.cycle());
+    assert_eq!(app.c.preset, "dot");
+    app.save();
+    assert_eq!(files::read(&app.path).unwrap().recent, app.c.recent);
+}
+fn right(app: &mut Studio, x: f32, y: f32) {
+    let pos = pos2(x, y);
+    let secondary = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(app, vec![Event::PointerMoved(pos), secondary(true)]);
+    frame(app, vec![secondary(false)]);
+    frame(app, vec![]);
+}
+fn isolated(tag: &str) -> Studio {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("target/test-profiles")
+        .join(tag);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    files::save(&path, &Config::default()).unwrap();
+    std::fs::write(dir.join("library.json"), "[]").unwrap();
+    Studio::new(Context::default(), path, true)
+}
+#[test]
+fn library_secondary_and_drag_erase() {
+    let mut app = isolated("inspect");
+    app.open_library(0);
+    frame(&mut app, vec![]);
+    let initial = app.c.sight.clone();
+    right(&mut app, 195., 188.);
+    tap(&mut app, 230., 201.);
+    assert_eq!(app.page, 1);
+    assert_eq!(app.c.sight, initial);
+    assert_eq!(app.draft.result(&initial), Some(Sight::standard(2)));
+    let original = app.draft.image.clone();
+    right(&mut app, 238., 166.);
+    assert_ne!(app.draft.image, original);
+    tap(&mut app, 522., 296.);
+    assert_eq!(app.draft.image, original);
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.c.sight, Sight::standard(2));
+    let mut design = Sight {
+        preset: "custom".into(),
+        color: "#00ffff".into(),
+        ..Default::default()
+    };
+    design.pixels[144] = true;
+    design.expand_grid();
+    app.library.remember(&design);
+    app.open_library(0);
+    frame(&mut app, vec![]);
+    right(&mut app, 55., 301.);
+    tap(&mut app, 90., 314.);
+    assert_eq!(app.page, 1);
+    assert_eq!(app.draft.image[(10, 10)], design.rgb());
+    assert_ne!(app.c.sight, design);
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.c.sight, design);
+}
+#[test]
+fn delete_active_from_library_menu() {
+    let mut app = isolated("delete");
+    let mut design = Sight::standard(2);
+    design.size = 25;
+    app.use_sight(design.clone());
+    app.open_library(0);
+    frame(&mut app, vec![]);
+    right(&mut app, 55., 301.);
+    tap(&mut app, 90., 375.);
+    assert!(app.library.items.is_empty());
+    assert!(app.catalog.is_empty());
+    assert!(app.c.recent.is_empty());
+    assert_ne!(app.c.sight, design);
+    let app = Studio::new(Context::default(), app.path.clone(), true);
+    assert!(app.library.items.is_empty());
+    assert!(app.c.recent.is_empty());
+    assert_ne!(app.c.sight, design);
+}
+#[test]
+fn favorite_and_comparison_pixels() {
+    let mut app = isolated("compare");
+    app.open_library(0);
+    let mut canvas = crate::paint::Canvas::default();
+    let mut render = |events: Vec<Event>| {
+        let ctx = app.ctx.clone();
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(r(0., 0., 470., 630.)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.draw(ui));
+            },
+        );
+        canvas.render(
+            &ctx.tessellate(out.shapes, 1.),
+            out.textures_delta,
+            1.,
+            470,
+            630,
+        );
+        canvas.snapshot()
+    };
+    let click = |x, y| {
+        let pos = pos2(x, y);
+        let mouse = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), mouse(true), mouse(false)]
+    };
+    render(vec![]);
+    render(click(73., 172.));
+    let starred = render(vec![]);
+    assert!(starred
+        .pixels
+        .iter()
+        .any(|p| *p == Color32::from_rgb(255, 211, 77)));
+    for events in [click(395., 143.), click(50., 191.), click(198., 191.)] {
+        render(events);
+        render(vec![]);
+    }
+    let image = render(vec![]);
+    let pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+    image::save_buffer(
+        app.path.with_file_name("compare.png"),
+        &pixels,
+        470,
+        630,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    assert_eq!(image[(124, 273)], Color32::WHITE);
+    assert_eq!(image[(346, 261)], Color32::WHITE);
+}
+#[test]
+fn shelf_actions_survive_restart() {
+    let mut app = isolated("shelf");
+    let mut ring = Sight::standard(2);
+    ring.size = 20;
+    app.use_sight(ring.clone());
+    app.open_library(0);
+    frame(&mut app, vec![]);
+    tap(&mut app, 110., 284.);
+    assert!(app.library.items[0].favorite);
+    assert_eq!(app.page, 4);
+    right(&mut app, 55., 301.);
+    tap(&mut app, 90., 335.);
+    frame(&mut app, vec![Event::Text("Белый круг".into())]);
+    tap(&mut app, 100., 285.);
+    assert_eq!(app.library.items[0].name, "Белый круг");
+    frame(&mut app, vec![]);
+    right(&mut app, 55., 301.);
+    tap(&mut app, 90., 354.);
+    assert_eq!(app.library.items.len(), 2);
+    let copy = app.library.items[1].sight.clone();
+    assert!(!copy.same_design(&ring));
+    assert_eq!(copy.render(), ring.render());
+    drag_card(&mut app, pos2(166., 302.), pos2(55., 302.));
+    assert_eq!(app.library.items[0].sight, copy);
+    tap(&mut app, 390., 250.);
+    assert_eq!(app.catalog.len(), 1);
+    tap(&mut app, 300., 250.);
+    assert_eq!(app.catalog.len(), 2);
+    tap(&mut app, 395., 143.);
+    tap(&mut app, 55., 302.);
+    tap(&mut app, 50., 190.);
+    assert_eq!(app.page, 4);
+    assert_eq!(app.c.sight, ring);
+    tap(&mut app, 110., 450.);
+    assert_eq!(app.c.sight, copy);
+    assert_eq!(app.c.recent.len(), 2);
+    frame(&mut app, vec![]);
+    drag_card(&mut app, pos2(51., 580.), pos2(125., 580.));
+    assert_eq!(app.c.recent[0], ring);
+    app.save();
+    let app = Studio::new(Context::default(), app.path.clone(), true);
+    assert_eq!(app.library.items.len(), 2);
+    assert_eq!(app.library.items[0].sight, copy);
+    assert_eq!(app.library.items[1].name, "Белый круг");
+    assert!(app.library.items[1].favorite);
+    assert_eq!(app.c.recent[0], ring);
+}
+fn drag_card(app: &mut Studio, start: Pos2, end: Pos2) {
+    let mouse = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame(app, vec![Event::PointerMoved(start), mouse(start, true)]);
+    frame(app, vec![Event::PointerMoved(end)]);
+    frame(app, vec![mouse(end, false)]);
+    frame(app, vec![]);
+}
+#[test]
+fn slot_removal_persists() {
+    let mut app = isolated("slots");
+    let mut custom = Sight::standard(2);
+    custom.size = 25;
+    app.use_sight(custom.clone());
+    frame(&mut app, vec![]);
+    right(&mut app, 50., 576.);
+    tap(&mut app, 90., 591.);
+    assert!(app.c.recent.is_empty());
+    assert_eq!(app.c.sight, custom);
+    app.save();
+    assert!(files::read(&app.path).unwrap().recent.is_empty());
+    assert!(app.library.find(&custom).is_some());
+}
+#[test]
+fn center_guides_do_not_paint_or_export() {
+    let mut app = isolated("guides");
+    app.page = 1;
+    frame(&mut app, vec![]);
+    assert!(app.show_center && app.draft.empty());
+    tap(&mut app, 249., 391.);
+    let before = app.draft.export(&app.c.sight);
+    assert_eq!(before.pixels().filter(|p| p[3] != 0).count(), 1);
+    assert_ne!(before[(10, 10)][3], 0);
+    tap(&mut app, 560., 522.);
+    assert!(!app.show_center);
+    assert_eq!(before, app.draft.export(&app.c.sight));
+    let mut bitmap = vec![0; 96 * 96 * 4];
+    bitmap[(48 * 96 + 48) * 4 + 3] = 255;
+    let png = Sight {
+        preset: "png".into(),
+        bitmap: bitmap.into(),
+        ..Default::default()
+    };
+    app.edit_sight(png.clone());
+    frame(&mut app, vec![]);
+    tap(&mut app, 560., 522.);
+    assert!(app.show_center);
+    assert_eq!(app.draft.result(&app.c.sight), Some(png));
+}
+#[test]
+fn sketches_keep_order_and_independent_undo() {
+    let mut app = isolated("sketch-list");
+    app.page = 1;
+    frame(&mut app, vec![]);
+    tap(&mut app, 249., 391.);
+    let first = app.draft.image.clone();
+    tap(&mut app, 522., 486.);
+    assert!(app.draft.empty());
+    tap(&mut app, 271., 391.);
+    tap(&mut app, 522., 402.);
+    assert_eq!(app.draft.image, first);
+    tap(&mut app, 522., 427.);
+    tap(&mut app, 522., 296.);
+    assert!(app.draft.empty());
+    for _ in 0..2 {
+        tap(&mut app, 522., 486.);
+    }
+    assert_eq!((app.draft.page, app.draft.active), (1, 3));
+    tap(&mut app, 540., 375.);
+    tap(&mut app, 522., 402.);
+    assert_eq!(app.draft.image, first);
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.draft.entries.len(), 4);
+    assert_eq!(app.draft.active, 0);
+    app.draft.close(0);
+    assert!(app.draft.empty());
+}
+#[test]
+fn png_native_size_and_slider() {
+    let mut app = isolated("native-png");
+    let bytes = if let Some(file) = std::env::var_os("SIGHTX_TEST_PNG") {
+        std::fs::read(file).unwrap()
+    } else {
+        let mut im = image::RgbaImage::new(128, 128);
+        for n in 59..69 {
+            im[(n, 64)] = image::Rgba([255; 4]);
+            im[(64, n)] = image::Rgba([255; 4]);
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        im.write_to(&mut buf, image::ImageFormat::Png).unwrap();
+        buf.into_inner()
+    };
+    let source = image::load_from_memory(&bytes).unwrap().into_rgba8();
+    let (x, y, w, h) = crate::model::ink_bounds(source.as_raw(), source.width()).unwrap();
+    app.use_sight(files::png(bytes).unwrap());
+    assert_eq!(app.c.size, w.max(h) as i32);
+    let rendered = app.c.render();
+    for j in 0..h {
+        for i in 0..w {
+            let pixel = source[(x + i, y + j)];
+            if pixel[3] > 0 {
+                assert_eq!(rendered[(50 - w / 2 + i, 50 - h / 2 + j)], pixel);
+            }
+        }
+    }
+    assert_eq!(
+        crate::model::ink_bounds(rendered.as_raw(), 101),
+        Some((50 - w / 2, 50 - h / 2, w, h))
+    );
+    probe(&app);
+    frame(&mut app, vec![]);
+    let pos = pos2(194., 355.);
+    frame(
+        &mut app,
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert_eq!(app.c.size, 20);
+    app.save();
+    assert_eq!(files::read(&app.path).unwrap().size, 20);
+    probe(&app);
+}
+#[test]
+fn png_roundtrip_editor() {
+    let mut im = image::RgbaImage::new(96, 96);
+    im[(20, 14)] = image::Rgba([12, 80, 94, 122]);
+    let s = Sight {
+        preset: "png".into(),
+        bitmap: im.into_raw().into(),
+        ..Default::default()
+    };
+    let mut draft = crate::editor::Draft::open(s.clone());
+    assert_eq!(draft.result(&s), Some(s.clone()));
+    draft.paint(PointerButton::Primary, 23, 18, s.rgb());
+    let edited = draft.result(&s).unwrap();
+    assert!(edited.valid());
+    assert_eq!(edited.bitmap[(14 * 96 + 20) * 4 + 3], 122);
+    draft.undo();
+    assert_eq!(draft.result(&s), Some(s.clone()));
+}
+
+#[test]
+fn shortcuts_rebind_conflicts_cancel_and_reload() {
+    use crate::hotkey::{ALT, CTRL, ESC, SHIFT};
+    let mut app = isolated("shortcuts");
+    app.page = 2;
+    frame(&mut app, vec![]);
+    tap(&mut app, 360., 181.);
+    assert_eq!(app.listening, Some(0));
+    app.assign_key(ALT | 53);
+    assert_eq!(app.listening, None);
+    tap(&mut app, 360., 239.);
+    app.assign_key(CTRL | 2);
+    tap(&mut app, 360., 297.);
+    app.assign_key(ALT | 53);
+    assert_eq!(app.listening, Some(2));
+    assert_eq!(app.c.keys[2], 120);
+    app.assign_key(ESC);
+    assert_eq!(app.listening, None);
+    tap(&mut app, 360., 297.);
+    app.assign_key(SHIFT | 121);
+    app.save();
+    let saved = files::read(&app.path).unwrap();
+    assert_eq!(saved.keys, [ALT | 53, CTRL | 2, SHIFT | 121]);
+    tap(&mut app, 360., 181.);
+    app.assign_key(53);
+    assert_eq!(app.c.keys[0], 53);
+}
+
+#[test]
+fn palette_preview_cancel_and_apply() {
+    let mut app = isolated("palette");
+    let original = app.c.sight.clone();
+    let mut canvas = crate::paint::Canvas::default();
+    let mut render = |events: Vec<Event>| {
+        let ctx = app.ctx.clone();
+        let out = ctx.run(
+            RawInput {
+                screen_rect: Some(r(0., 0., 470., 705.)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.draw(ui));
+            },
+        );
+        canvas.render(
+            &ctx.tessellate(out.shapes, 1.),
+            out.textures_delta,
+            1.,
+            470,
+            705,
+        );
+        canvas.snapshot()
+    };
+    let click = |x, y| {
+        let pos = pos2(x, y);
+        let mouse = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), mouse(true), mouse(false)]
+    };
+    render(vec![]);
+    render(click(384., 470.));
+    render(vec![]);
+    render(click(293., 451.));
+    render(click(203., 394.));
+    let image = render(vec![]);
+    let pixels: Vec<u8> = image.pixels.iter().flat_map(|p| p.to_array()).collect();
+    image::save_buffer(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/palette.png"),
+        &pixels,
+        470,
+        705,
+        image::ColorType::Rgba8,
+    )
+    .unwrap();
+    assert_ne!(image[(30, 370)], image[(220, 370)]);
+    render(click(120., 588.));
+    assert_eq!(app.c.sight, original);
+    frame(&mut app, vec![]);
+    tap(&mut app, 384., 470.);
+    tap(&mut app, 293., 451.);
+    tap(&mut app, 203., 394.);
+    tap(&mut app, 352., 588.);
+    assert_ne!(app.c.sight.color, original.color);
+    assert!(app.c.valid());
+    assert!(app.palette.is_none());
+}
+#[test]
+fn tiny_png_and_original_color() {
+    let mut app = isolated("tiny");
+    let mut image = image::RgbaImage::new(256, 256);
+    image[(0, 0)] = image::Rgba([255, 255, 255, 1]);
+    for y in 127..129 {
+        for x in 127..129 {
+            image[(x, y)] = image::Rgba([20, 50, 100, 200]);
+        }
+    }
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    app.use_sight(files::png(bytes.into_inner()).unwrap());
+    assert_eq!(app.c.size, 10);
+    frame(&mut app, vec![]);
+    tap(&mut app, 405., 329.);
+    assert_eq!(app.c.size, 2);
+    tap(&mut app, 81., 470.);
+    assert_eq!(app.c.mask()[(50, 50)].0, [255, 69, 69, 200]);
+    tap(&mut app, 245., 470.);
+    assert_eq!(app.c.mask()[(50, 50)].0, [20, 50, 100, 200]);
+}
