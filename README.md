@@ -80,3 +80,11 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 Я создал SIGHTX целиком с помощью **вайбкодинга** — от первого прототипа до портативной версии. В программе могут встречаться баги.
 
 Если нашли ошибку или хотите предложить улучшение, напишите мне в **Discord** — `hqterave`. Если сообщаете о баге, расскажите, что вы делали и что произошло. Так мне будет проще повторить ошибку и исправить её.
+
+## Проверка в VirusTotal
+
+На момент проверки **ни один из 70 антивирусных движков** не отметил файл `SIGHTX-0.6.5-x64.exe` как вредоносный. Результат относится только к этой сборке и не гарантирует полной безопасности.
+
+[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1) · [Сверить SHA-256 релиза](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.5/SHA256SUMS.txt)
+
+[![Результат проверки SIGHTX 0.6.5 в VirusTotal — 0 из 70](docs/virustotal-0.6.5.png)](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1)
