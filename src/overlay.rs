@@ -61,6 +61,10 @@ pub struct Overlay {
     bmp: HBITMAP,
     old: HGDIOBJ,
     bits: *mut u8,
+    source: POINT,
+    dst: POINT,
+    size: SIZE,
+    hidden: bool,
 }
 impl Overlay {
     pub fn new() -> Self {
@@ -87,19 +91,29 @@ impl Overlay {
             let mut bi: BITMAPINFO = zeroed();
             bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
             bi.bmiHeader.biWidth = N as i32;
-            bi.bmiHeader.biHeight = -(N as i32);
+            // The second tile contains no reticle. Fully transparent windows
+            // can make DWM switch flip modes on every press and release.
+            bi.bmiHeader.biHeight = -(2 * N as i32);
             bi.bmiHeader.biPlanes = 1;
             bi.bmiHeader.biBitCount = 32;
             let mut bits = null_mut();
             let bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &mut bits, null_mut(), 0);
             assert!(!hwnd.is_null() && !dc.is_null() && !bmp.is_null() && !bits.is_null());
             let old = SelectObject(dc, bmp);
+            std::ptr::write_bytes(bits.cast::<u8>(), 0, (N * N * 8) as usize);
+            // One black pixel at 1/255 opacity after SourceConstantAlpha.
+            let center = N * N + (N / 2) * N + N / 2;
+            *bits.cast::<u8>().add((center * 4 + 3) as usize) = 255;
             Self {
                 hwnd,
                 dc,
                 bmp,
                 old,
                 bits: bits.cast(),
+                source: POINT { x: 0, y: 0 },
+                dst: POINT { x: 0, y: 0 },
+                size: SIZE { cx: 0, cy: 0 },
+                hidden: false,
             }
         }
     }
@@ -138,19 +152,40 @@ impl Overlay {
                 cx: N as i32 - 2 * x,
                 cy: N as i32 - 2 * y,
             };
+            self.source = POINT { x, y };
+            self.dst = dst;
+            self.size = size;
+            self.present(self.hidden)
+        }
+    }
+    pub fn ads(&mut self, hidden: bool) -> bool {
+        if hidden == self.hidden {
+            return true;
+        }
+        if !self.present(hidden) {
+            return false;
+        }
+        self.hidden = hidden;
+        true
+    }
+    fn present(&self, hidden: bool) -> bool {
+        unsafe {
             let blend = BLENDFUNCTION {
                 BlendOp: 0,
                 BlendFlags: 0,
-                SourceConstantAlpha: 255,
+                SourceConstantAlpha: if hidden { 1 } else { 255 },
                 AlphaFormat: 1,
             };
             UpdateLayeredWindow(
                 self.hwnd,
                 null_mut(),
-                &dst,
-                &size,
+                &self.dst,
+                &self.size,
                 self.dc,
-                &POINT { x, y },
+                &POINT {
+                    x: self.source.x,
+                    y: self.source.y + if hidden { N as i32 } else { 0 },
+                },
                 0,
                 &blend,
                 ULW_ALPHA,
@@ -181,6 +216,30 @@ mod tests {
         assert_eq!(margins(&img), (0, 0));
     }
     #[test]
+    #[ignore = "needs an unlocked interactive desktop"]
+    fn ads_visible_pixels() {
+        let mut d = displays().remove(0);
+        d.w = 300;
+        d.h = 300;
+        let mut background = Overlay::new();
+        let mut window = Overlay::new();
+        let paint = |rgb| image::RgbaImage::from_pixel(N, N, image::Rgba(rgb));
+        assert!(background.update(&paint([0, 0, 0, 255]), &d));
+        background.show(true);
+        assert!(window.update(&paint([255, 0, 255, 255]), &d));
+        window.show(true);
+        for hidden in [false, true, false, true, false] {
+            assert!(window.ads(hidden));
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            unsafe {
+                let dc = GetDC(null_mut());
+                let pixel = GetPixel(dc, d.x + 150, d.y + 150);
+                ReleaseDC(null_mut(), dc);
+                assert_eq!(pixel, if hidden { 0 } else { 0xff00ff }, "hidden={hidden}");
+            }
+        }
+    }
+    #[test]
     fn overlay_lifecycle() {
         let screen = displays().into_iter().next().expect("connected display");
         let img = crate::model::Config::default().render();
@@ -198,6 +257,10 @@ mod tests {
                     (screen.x + screen.w / 2, screen.y + screen.h / 2)
                 );
                 window.show(true);
+                for hidden in [true, true, false, true, false] {
+                    assert!(window.ads(hidden));
+                    assert_ne!(IsWindowVisible(window.hwnd), 0);
+                }
                 assert_ne!(IsWindowVisible(window.hwnd), 0);
                 window.show(false);
                 assert_eq!(IsWindowVisible(window.hwnd), 0);

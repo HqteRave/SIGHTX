@@ -344,7 +344,7 @@ impl Studio {
             u,
             17.,
             height - 14.,
-            "SIGHTX / СБОРКА 0.6.5",
+            "SIGHTX / СБОРКА 0.6.6",
             7.,
             95,
             Align2::LEFT_CENTER,

@@ -160,7 +160,7 @@ impl Worker {
                 #[cfg(not(test))]
                 let probe = false;
                 let needed = probe || (matches && c.visible);
-                if active && (!matches || !c.visible || (hide && !listening)) {
+                if active && (!matches || !c.visible) {
                     ov.show(false);
                     active = false;
                 }
@@ -185,7 +185,7 @@ impl Worker {
                     }
                     redraw = false;
                 }
-                let show = ok && c.visible && matches && (!hide || listening);
+                let show = ok && c.visible && matches && ov.ads(hide && !listening);
                 if active != show {
                     ov.show(show);
                     active = show
