@@ -102,20 +102,35 @@ fn started(pid: u32) -> Option<u64> {
     }
 }
 
+fn backend(name: &str) -> Option<Api> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "dx12" | "d3d12" => Some(Api::Dx12),
+        "vulkan" => Some(Api::Vulkan),
+        "gl" | "opengl" => Some(Api::OpenGl),
+        _ => None,
+    }
+}
+
 fn renderer(input: impl Read) -> Option<Api> {
     let mut detected = None;
     let mut line = Vec::new();
     let mut reader = BufReader::new(input.take(64 * 1024));
     while reader.read_until(b'\n', &mut line).ok()? > 0 {
         if let Ok(s) = std::str::from_utf8(&line) {
-            if let Some((_, record)) = s.split_once("] [main/INFO] Renderer ready in ") {
-                let (_, name) = record.trim_end().rsplit_once(" (")?;
-                detected = match name.strip_suffix(')')?.to_ascii_lowercase().as_str() {
-                    "dx12" | "d3d12" => Some(Api::Dx12),
-                    "vulkan" => Some(Api::Vulkan),
-                    "gl" | "opengl" => Some(Api::OpenGl),
-                    _ => None,
-                };
+            let msg = s
+                .split_once("] [main/INFO] ")
+                .map(|(_, msg)| msg.trim_end())
+                .unwrap_or("");
+            if let Some(record) = msg.strip_prefix("Renderer ready in ") {
+                let (_, name) = record.rsplit_once(" (")?;
+                detected = backend(name.strip_suffix(')')?);
+            } else if let Some(record) = msg.strip_prefix("GPU: ") {
+                // Some builds log only the selected GPU. Ignore adapter candidates
+                // and parenthesized parts of the device name such as Intel(R).
+                detected = record.split(" (").skip(1).find_map(|fields| {
+                    let (name, _) = fields.split_once(',')?;
+                    backend(name)
+                });
             }
         }
         line.clear();
@@ -223,6 +238,19 @@ mod tests {
             assert!(foreground.stalzone);
         }
         assert!(!foreground.matches_window(std::ptr::null_mut(), Api::Dx12));
+    }
+    #[test]
+    fn selected_gpu_without_ready_marker() {
+        for (name, expected) in [
+            ("Dx12", Some(Api::Dx12)),
+            ("Vulkan", Some(Api::Vulkan)),
+            ("Gl", Some(Api::OpenGl)),
+            ("Dx11", None),
+        ] {
+            let log = format!("[time] [main/INFO] adapter candidate: GPU (Dx12, Cpu), supported: true\n[time] [main/INFO] GPU: Device (TM) ({name}, DiscreteGpu, driver 1.0 ), array layers 2048\r\n");
+            assert_eq!(renderer(log.as_bytes()), expected);
+        }
+        assert_eq!(renderer(&b"[time] [main/INFO] GPU: Device (Dx12, Cpu)\n[time] [main/INFO] Renderer ready in 10ms (Vulkan)\n"[..]),Some(Api::Vulkan));
     }
     #[test]
     fn only_initialized_renderer_counts() {
