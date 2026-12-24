@@ -8,7 +8,7 @@
 
 Windows x64 · Rust · Один EXE · [MIT](LICENSE)
 
-[**Скачать SIGHTX 0.6.7**](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.7/SIGHTX-0.6.7-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [Сборка](#сборка)
+[**Скачать SIGHTX 0.6.8**](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.8/SIGHTX-0.6.8-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [Сборка](#сборка)
 
 </div>
 
@@ -19,15 +19,26 @@ Windows x64 · Rust · Один EXE · [MIT](LICENSE)
 <img src="docs/editor.png" width="53%" alt="Редактор с разметкой центра и списком эскизов">
 </div>
 
-## Что изменилось в 0.6.7
+## Новое в 0.6.8 · SIGHTX в трее
 
-Прицел снова отображается в STALZONE, даже если в журнале игры нет строки `Renderer ready`. SIGHTX теперь распознаёт графический API и по записи о выбранной видеокарте. Если API в игре и в настройках SIGHTX уже совпадают, ничего перенастраивать не нужно.
+Теперь можно убрать редактор с панели задач и продолжить игру. Прицел и горячие клавиши останутся активными.
 
-[Описание исправления](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.7) · [SHA-256 версии 0.6.7](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.7/SHA256SUMS.txt)
+Включите **Настройки → Оставлять программу в трее** и нажмите **×**. Значок SIGHTX появится рядом с часами. Если его не видно, раскройте скрытые значки Windows.
+
+| Настройка | Меню по правой кнопке мыши |
+| :---: | :---: |
+| ![Переключатель «Оставлять программу в трее» включён](docs/tray-settings.png) | ![Тёмное меню SIGHTX с командами открытия и выхода](docs/tray-menu.png) |
+
+- **Левый клик** по значку возвращает редактор.
+- **Правый клик** открывает меню. Выберите **Открыть программу** или **Закрыть программу полностью**.
+
+По умолчанию переключатель выключен, и **×** завершает SIGHTX. Программа запоминает ваш выбор после перезапуска.
+
+[Подробнее о версии 0.6.8](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.8) · [Контрольная сумма SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.8/SHA256SUMS.txt)
 
 ## Первый запуск
 
-1. Скачайте EXE из [релиза](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.7) и запустите его. Установка и WebView2 не требуются.
+1. Скачайте EXE из [релиза](https://github.com/HqteRave/SIGHTX/releases/tag/v0.6.8) и запустите его. Установка и WebView2 не требуются.
 2. В **Настройках** выберите монитор и API игры — DirectX 12, Vulkan или OpenGL.
 3. На вкладке **Прицел** настройте форму, размер и цвет. Для импорта выберите **Настройки → Добавить пресет PNG**.
 4. Переключитесь в игру. Если прицела нет, проверьте API и нажмите **F8**.
