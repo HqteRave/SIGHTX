@@ -7,7 +7,7 @@
 **Пиксельный редактор прицелов для Windows**
 
 [![Последний релиз SIGHTX](https://img.shields.io/github/v/release/HqteRave/SIGHTX?style=for-the-badge&logo=github&logoColor=white&label=release&labelColor=292929&color=505050)](https://github.com/HqteRave/SIGHTX/releases/latest "Последний релиз SIGHTX")
-[![Скачивания всех файлов релизов, включая EXE и SHA-256](https://img.shields.io/github/downloads/HqteRave/SIGHTX/total?style=for-the-badge&label=downloads&labelColor=292929&color=0078d4)](https://github.com/HqteRave/SIGHTX/releases "Скачивания всех файлов релизов, включая EXE и SHA-256")
+[![Скачивания EXE всех версий SIGHTX](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FHqteRave%2FSIGHTX%2Fbadges%2Fdownloads.json&style=for-the-badge&cacheSeconds=300)](https://github.com/HqteRave/SIGHTX/releases "Скачивания EXE всех версий SIGHTX")
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&labelColor=292929)](#первый-запуск "Windows x64")
 [![Написано на Rust](https://img.shields.io/badge/Made_with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white&labelColor=292929)](#сборка "Написано на Rust")
 
