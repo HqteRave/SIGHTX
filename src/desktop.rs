@@ -126,9 +126,21 @@ impl ApplicationHandler<Instant> for Desktop {
         if self.window.is_some() {
             return;
         }
+        // Start hidden before Windows can paint or activate the editor. The
+        // worker must be running even if no redraw arrives until restoration.
+        let start_in_tray = if crate::startup::login_launch(self.smoke) {
+            let app = Studio::new(self.ctx.clone(), self.session.clone(), self.smoke);
+            let hidden = app.autostart && app.c.close_to_tray;
+            self.studio = Some(app);
+            hidden
+        } else {
+            false
+        };
         let win = events
             .create_window(
                 Window::default_attributes()
+                    .with_visible(!start_in_tray)
+                    .with_active(!start_in_tray)
                     .with_drag_and_drop(false)
                     .with_title("SIGHTX")
                     .with_position(LogicalPosition::new(32., 12.))
@@ -151,6 +163,12 @@ impl ApplicationHandler<Instant> for Desktop {
             None,
             Some(1024),
         ));
+        if start_in_tray && !crate::tray::hide(hwnd(&win)) {
+            if let Some(app) = self.studio.as_mut() {
+                app.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
+            }
+            win.set_visible(true);
+        }
         win.request_redraw();
         self.window = Some(win);
     }

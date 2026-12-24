@@ -1043,6 +1043,7 @@ impl Studio {
             self.pick_png()
         }
         label(u, 17., 398., "ЗАПУСКАТЬ С WINDOWS");
+        let previous = (self.autostart, self.c.close_to_tray);
         if toggle(u, 422., 398., self.autostart) {
             match startup::set(!self.autostart) {
                 Ok(()) => {
@@ -1065,6 +1066,9 @@ impl Studio {
             } else {
                 "КРЕСТИК ЗАКРОЕТ ПРОГРАММУ"
             };
+        }
+        if self.autostart && self.c.close_to_tray && previous != (true, true) {
+            self.status = "ПРИ ВХОДЕ В WINDOWS — СРАЗУ В ТРЕЙ";
         }
     }
     fn pick_png(&mut self) {

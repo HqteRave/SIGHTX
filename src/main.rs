@@ -102,7 +102,7 @@ impl Studio {
         let standards = (0..6)
             .map(|i| ui::thumbnail(&ctx, &model::Sight::standard(i), i))
             .collect();
-        let autostart = startup::enabled().unwrap_or_else(|_| {
+        let autostart = startup::enabled(!smoke).unwrap_or_else(|_| {
             status = "ОШИБКА АВТОЗАПУСКА";
             false
         });
