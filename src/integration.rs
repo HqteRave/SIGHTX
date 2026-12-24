@@ -26,6 +26,29 @@ fn tap(app: &mut Studio, x: f32, y: f32) {
     );
     frame(app, vec![]);
 }
+#[test]
+fn tray_setting_roundtrip_and_legacy_default() {
+    let dir = PathBuf::from("target/test-profiles/close-to-tray");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    let mut old = serde_json::to_value(crate::model::Config::default()).unwrap();
+    old.as_object_mut().unwrap().remove("close_to_tray");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    assert!(!app.c.close_to_tray);
+    let startup = app.autostart;
+    app.page = 3;
+    frame(&mut app, vec![]);
+    for expected in [true, false] {
+        tap(&mut app, 437., 430.);
+        assert_eq!(app.c.close_to_tray, expected);
+        assert_eq!(app.autostart, startup);
+        assert!(app.dirty);
+        app.save();
+        assert_eq!(files::read(&path).unwrap().close_to_tray, expected);
+    }
+}
+
 fn probe(app: &Studio) -> Option<Api> {
     use crate::worker::{Cmd, Notice};
     app.worker.tx.send(Cmd::Probe).unwrap();

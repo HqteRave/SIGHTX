@@ -31,6 +31,8 @@ pub struct Config {
     pub enabled: [bool; 3],
     pub display: String,
     pub visible: bool,
+    #[serde(default)]
+    pub close_to_tray: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Sight {
@@ -94,6 +96,7 @@ impl Default for Config {
             display: String::new(),
 
             visible: true,
+            close_to_tray: false,
         }
     }
 }

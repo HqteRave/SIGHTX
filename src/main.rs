@@ -10,6 +10,7 @@ mod model;
 mod overlay;
 mod paint;
 mod startup;
+mod tray;
 mod ui;
 mod worker;
 use egui::*;

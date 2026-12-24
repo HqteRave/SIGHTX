@@ -62,6 +62,24 @@ fn hwnd(window: &Window) -> HWND {
     };
     w.hwnd.get() as HWND
 }
+fn close(events: &ActiveEventLoop, w: &Window, studio: Option<&mut Studio>, smoke: bool) {
+    let handle = hwnd(w);
+    // The tray's explicit exit command posts WM_CLOSE to the hidden window.
+    if unsafe { IsWindowVisible(handle) } == 0 {
+        crate::tray::remove(handle);
+    } else if let Some(app) = studio.filter(|app| !smoke && app.c.close_to_tray) {
+        app.listen(None);
+        if app.dirty {
+            app.save();
+        }
+        if !crate::tray::hide(handle) {
+            app.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
+            w.request_redraw();
+        }
+        return;
+    }
+    events.exit();
+}
 fn set_icons(window: &Window) {
     unsafe {
         for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
@@ -158,7 +176,7 @@ impl ApplicationHandler<Instant> for Desktop {
             return;
         };
         if matches!(event, WindowEvent::CloseRequested) {
-            events.exit();
+            close(events, w, self.studio.as_mut(), self.smoke);
             return;
         }
         let response = state.on_window_event(w, &event);
@@ -192,7 +210,10 @@ impl ApplicationHandler<Instant> for Desktop {
         let output = ctx.run(input, |ctx| studio.update(ctx));
         state.handle_platform_output(w, output.platform_output);
         let scale = output.pixels_per_point;
-        let visible = size.width > 0 && size.height > 0 && !w.is_minimized().unwrap_or(false);
+        let visible = unsafe { IsWindowVisible(hwnd(w)) != 0 }
+            && size.width > 0
+            && size.height > 0
+            && !w.is_minimized().unwrap_or(false);
         let jobs = if visible {
             ctx.tessellate(output.shapes, scale)
         } else {
@@ -214,7 +235,7 @@ impl ApplicationHandler<Instant> for Desktop {
             .flat_map(|v| v.commands)
         {
             match cmd {
-                ViewportCommand::Close => events.exit(),
+                ViewportCommand::Close => close(events, w, Some(studio), self.smoke),
                 ViewportCommand::Minimized(v) => w.set_minimized(v),
                 ViewportCommand::StartDrag => {
                     let _ = w.drag_window();

@@ -216,7 +216,7 @@ impl Studio {
     pub fn draw(&mut self, u: &mut Ui) {
         let extra = if self.page == 1 { 124. } else { 0. };
         let width = 470. + extra;
-        let height = [705., 698., 436., 476., 630.][self.page];
+        let height = [705., 698., 436., 508., 630.][self.page];
         let ctx = u.ctx().clone();
         if self.height != height {
             self.height = height;
@@ -344,7 +344,7 @@ impl Studio {
             u,
             17.,
             height - 14.,
-            "SIGHTX / СБОРКА 0.6.7",
+            "SIGHTX / СБОРКА 0.6.8",
             7.,
             95,
             Align2::LEFT_CENTER,
@@ -1055,6 +1055,16 @@ impl Studio {
                 }
                 Err(_) => self.status = "ОШИБКА АВТОЗАПУСКА",
             }
+        }
+        label(u, 17., 430., "ОСТАВЛЯТЬ ПРОГРАММУ В ТРЕЕ");
+        if toggle(u, 422., 430., self.c.close_to_tray) {
+            self.c.close_to_tray = !self.c.close_to_tray;
+            self.schedule_save();
+            self.status = if self.c.close_to_tray {
+                "КРЕСТИК СКРОЕТ ОКНО В ТРЕЙ"
+            } else {
+                "КРЕСТИК ЗАКРОЕТ ПРОГРАММУ"
+            };
         }
     }
     fn pick_png(&mut self) {
