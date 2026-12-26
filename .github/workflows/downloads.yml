@@ -28,9 +28,10 @@ jobs:
           count=$(gh api --paginate "$repo/releases?per_page=100" |
             jq -s '[.[][] | select(.draft == false) | .assets[] |
               select(.name | ascii_downcase | endswith(".exe")) | .download_count] | add // 0')
+          echo "Published EXE downloads = $count"
           path="$repo/contents/downloads.json"
           file=$(gh api "$path?ref=badges")
-          old=$(jq -r '.content | @base64d' <<< "$file")
+          old=$(jq -er '.content' <<< "$file" | base64 --decode)
           if [[ $(jq -r '.message' <<< "$old") == "$count" ]]; then
             echo "EXE downloads unchanged: $count"
             exit 0
