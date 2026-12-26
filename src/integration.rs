@@ -50,6 +50,30 @@ fn tray_setting_roundtrip_and_legacy_default() {
 }
 
 #[test]
+fn fresh_profile_starts_on_grid_and_keeps_selected_preview_on_restart() {
+    let dir = PathBuf::from("target/test-profiles").join(format!("grid-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    assert!(!path.exists());
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    frame(&mut app, vec![]);
+    assert_eq!(app.c.background, 0);
+    assert!(app.scene.is_none());
+    for _ in 0..3 {
+        tap(&mut app, 440., 142.);
+    }
+    assert_eq!(app.c.background, 5);
+    app.save();
+    drop(app);
+    let mut reopened = Studio::new(Context::default(), path.clone(), true);
+    frame(&mut reopened, vec![]);
+    assert_eq!(reopened.c.background, 5);
+    assert!(reopened.scene.is_some());
+    drop(reopened);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn preview_theme_and_mirror_controls() {
     let dir = PathBuf::from("target/test-profiles/preview-controls");
     std::fs::create_dir_all(&dir).unwrap();

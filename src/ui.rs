@@ -458,13 +458,13 @@ impl Studio {
     fn cross(&mut self, u: &mut Ui) {
         label(u, 17., 142., "01 / ПРЕДПРОСМОТР");
         let area = r(17., 157., 436., 154.);
-        let names = ["СЕТКА", "СВЕТЛЫЙ", "ТЁМНЫЙ", "ПЕРЕХОД", "БАЗА", "ЗИМА 1"];
+        let names = ["СЕТКА", "СВЕТЛЫЙ", "ТЁМНЫЙ", "ПЕРЕХОД", "БАЗА", "ЗИМА"];
         // Keep saved background IDs stable when changing the preview order.
         let order = [0, 1, 2, 5, 3, 4];
         let mut index = order
             .iter()
             .position(|&id| id == self.c.background)
-            .unwrap_or(3); // Retired winter scene falls back to Winter 1.
+            .unwrap_or(3); // Retired winter scene falls back to Winter.
         let preview = click(u, area)
             .on_hover_text("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
         if button(u, r(265., 131., 27., 21.), "<", false) || preview.secondary_clicked() {
