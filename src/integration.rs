@@ -58,7 +58,7 @@ fn preview_theme_and_mirror_controls() {
     let mut app = Studio::new(Context::default(), path.clone(), true);
     frame(&mut app, vec![]);
     let sight = app.c.sight.clone();
-    for i in 1..6 {
+    for i in 1..=6 {
         tap(&mut app, 440., 142.);
         assert_eq!(app.c.background, i);
         assert_eq!(app.scene.is_some(), i >= 3);
@@ -70,7 +70,7 @@ fn preview_theme_and_mirror_controls() {
     assert_eq!(app.c.sight, sight);
     app.save();
     let saved = files::read(&path).unwrap();
-    assert_eq!((saved.accent, saved.background), (1, 5));
+    assert_eq!((saved.accent, saved.background), (1, 6));
     app.page = 1;
     frame(&mut app, vec![]);
     tap(&mut app, 385., 142.);

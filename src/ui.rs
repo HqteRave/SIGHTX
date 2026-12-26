@@ -458,7 +458,15 @@ impl Studio {
     fn cross(&mut self, u: &mut Ui) {
         label(u, 17., 142., "01 / ПРЕДПРОСМОТР");
         let area = r(17., 157., 436., 154.);
-        let names = ["СЕТКА", "СВЕТЛЫЙ", "ТЁМНЫЙ", "ПЕРЕХОД", "БАЗА", "ЗИМА"];
+        let names = [
+            "СЕТКА",
+            "СВЕТЛЫЙ",
+            "ТЁМНЫЙ",
+            "ПЕРЕХОД",
+            "БАЗА",
+            "ЗИМА 1",
+            "ЗИМА 2",
+        ];
         let mut bg = self.c.background % names.len();
         let preview = click(u, area)
             .on_hover_text("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
@@ -485,10 +493,11 @@ impl Studio {
             42,
         );
         if bg >= 3 {
-            let files: [&[u8]; 3] = [
+            let files: [&[u8]; 4] = [
                 include_bytes!("../assets/passage.png"),
                 include_bytes!("../assets/base.png"),
                 include_bytes!("../assets/winter.png"),
+                include_bytes!("../assets/winter2.png"),
             ];
             if self.scene.as_ref().map(|v| v.0) != Some(bg) {
                 let im = image::load_from_memory(files[bg - 3])
