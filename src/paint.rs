@@ -5,10 +5,105 @@ use egui::{
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use windows_sys::Win32::{Foundation::HWND, Graphics::Gdi::*};
+// A 470x705 BGR image fits inside a Windows heap segment. Allocate its
+// pages separately so returning to the tray actually releases the segment.
+#[derive(Default)]
+struct FrameBuffer {
+    ptr: *mut [u8; 3],
+    len: usize,
+}
+impl FrameBuffer {
+    fn clear_or_resize(&mut self, n: usize) {
+        use windows_sys::Win32::System::Memory::*;
+        if n == self.len {
+            self.as_flattened_mut().fill(0);
+            return;
+        }
+        *self = Self::default();
+        if n == 0 {
+            return;
+        }
+        let bytes = std::alloc::Layout::array::<[u8; 3]>(n)
+            .expect("DIB size")
+            .size();
+        // Newly committed pages are zeroed. The frame owns this region until drop.
+        let ptr = unsafe {
+            VirtualAlloc(
+                std::ptr::null(),
+                bytes,
+                MEM_COMMIT | MEM_RESERVE,
+                PAGE_READWRITE,
+            )
+        };
+        assert!(!ptr.is_null(), "DIB allocation");
+        self.ptr = ptr.cast();
+        self.len = n;
+    }
+}
+impl Drop for FrameBuffer {
+    fn drop(&mut self) {
+        if !self.ptr.is_null() {
+            unsafe {
+                use windows_sys::Win32::System::Memory::*;
+                VirtualFree(self.ptr.cast(), 0, MEM_RELEASE);
+            }
+        }
+    }
+}
+impl std::ops::Deref for FrameBuffer {
+    type Target = [[u8; 3]];
+    fn deref(&self) -> &Self::Target {
+        if self.len == 0 {
+            &[]
+        } else {
+            unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
+        }
+    }
+}
+impl std::ops::DerefMut for FrameBuffer {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        if self.len == 0 {
+            &mut []
+        } else {
+            unsafe { std::slice::from_raw_parts_mut(self.ptr, self.len) }
+        }
+    }
+}
+trait Pixel {
+    fn rgba(&self) -> [u8; 4];
+}
+impl Pixel for Color32 {
+    fn rgba(&self) -> [u8; 4] {
+        self.to_array()
+    }
+}
+impl Pixel for u8 {
+    fn rgba(&self) -> [u8; 4] {
+        [*self; 4]
+    }
+}
+impl Pixel for [u8; 4] {
+    fn rgba(&self) -> [u8; 4] {
+        *self
+    }
+}
+impl Pixel for [u8; 3] {
+    fn rgba(&self) -> [u8; 4] {
+        [self[0], self[1], self[2], 255]
+    }
+}
+
+const SCENES: [&[u8; 434 * 152 * 3]; 3] = [
+    include_bytes!(concat!(env!("OUT_DIR"), "/passage.rgb")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/base.rgb")),
+    include_bytes!(concat!(env!("OUT_DIR"), "/winter.rgb")),
+];
 #[derive(Default)]
 pub struct Canvas {
     textures: HashMap<TextureId, ColorImage>,
-    pixels: Vec<u32>,
+    font: Vec<u8>,
+    font_size: [usize; 2],
+    pixels: FrameBuffer,
     width: usize,
     height: usize,
     last_frame: Option<u64>,
@@ -42,10 +137,10 @@ fn fingerprint(jobs: &[ClippedPrimitive], scale: f32) -> u64 {
 impl Canvas {
     // Hidden windows may not receive another WM_PAINT before restoration.
     // Keep the font atlas and persistent UI handles, discard only rebuildable data.
-    pub fn suspend(&mut self, scene: Option<TextureId>, board: Option<TextureId>) {
-        self.pixels = Vec::new();
+    pub fn suspend(&mut self, board: Option<TextureId>) {
+        self.pixels = FrameBuffer::default();
         self.last_frame = None;
-        for id in [scene, board].into_iter().flatten() {
+        if let Some(id) = board {
             self.textures.remove(&id);
         }
     }
@@ -61,10 +156,26 @@ impl Canvas {
             let size = update.image.size();
             let data = match update.image {
                 ImageData::Color(c) => std::sync::Arc::unwrap_or_clone(c),
-                ImageData::Font(f) => ColorImage {
-                    size,
-                    pixels: f.srgba_pixels(None).collect(),
-                },
+                ImageData::Font(f) => {
+                    // egui's premultiplied white glyph has identical RGBA channels.
+                    debug_assert_eq!(id, TextureId::Managed(0));
+                    let alpha = f.srgba_pixels(None).map(|c| c.a());
+                    if let Some([x, y]) = update.pos {
+                        let stride = self.font_size[0];
+                        let mut src = alpha;
+                        for row in y..y + size[1] {
+                            let off = row * stride + x;
+                            for (dst, a) in self.font[off..off + size[0]].iter_mut().zip(&mut src) {
+                                *dst = a;
+                            }
+                        }
+                    } else {
+                        self.font_size = size;
+                        self.font = alpha.collect();
+                    }
+                    self.last_frame = None;
+                    continue;
+                }
             };
             if update.pos.is_none() && self.textures.get(&id) == Some(&data) {
                 continue;
@@ -81,7 +192,7 @@ impl Canvas {
             }
         }
         if jobs.is_empty() {
-            self.pixels = vec![];
+            self.pixels = FrameBuffer::default();
             self.last_frame = None;
         } else {
             let frame = fingerprint(jobs, scale);
@@ -95,16 +206,11 @@ impl Canvas {
             self.last_frame = Some(frame);
             self.width = w;
             self.height = h;
-            if self.pixels.capacity() < w * h {
-                self.pixels.reserve_exact(w * h - self.pixels.len());
-            }
-            self.pixels.resize(w * h, 0);
-            self.pixels.fill(0);
+            // A top-down 24-bit DIB does not need a fourth byte per pixel.
+            let stride = w.next_multiple_of(4);
+            self.pixels.clear_or_resize(stride * h);
             for job in jobs {
                 let Primitive::Mesh(mesh) = &job.primitive else {
-                    continue;
-                };
-                let Some(texture) = self.textures.get(&mesh.texture_id) else {
                     continue;
                 };
                 let rect = job.clip_rect;
@@ -112,16 +218,32 @@ impl Canvas {
                 let x1 = w.min((rect.max.x * scale).round() as usize);
                 let y0 = (rect.min.y * scale).round() as usize;
                 let y1 = h.min((rect.max.y * scale).round() as usize);
-                for idx in mesh.indices.chunks_exact(3) {
-                    let vertices = [idx[0], idx[1], idx[2]].map(|i| mesh.vertices[i as usize]);
-                    triangle(
-                        &mut self.pixels,
-                        w,
-                        [x0, y0, x1, y1],
-                        texture,
-                        vertices,
-                        scale,
-                    );
+                let clip = [x0, y0, x1, y1];
+                let dst = &mut *self.pixels;
+                match mesh.texture_id {
+                    TextureId::User(i) => {
+                        if let Some((size, pixels)) = crate::motion::pixels(i) {
+                            draw_mesh(dst, stride, clip, size, pixels, mesh, scale);
+                        } else if let Some(rgb) = SCENES.get(i as usize) {
+                            draw_mesh(
+                                dst,
+                                stride,
+                                clip,
+                                [434, 152],
+                                rgb.as_chunks::<3>().0,
+                                mesh,
+                                scale,
+                            );
+                        }
+                    }
+                    TextureId::Managed(0) if !self.font.is_empty() => {
+                        draw_mesh(dst, stride, clip, self.font_size, &self.font, mesh, scale)
+                    }
+                    id => {
+                        if let Some(tex) = self.textures.get(&id) {
+                            draw_mesh(dst, stride, clip, tex.size, &tex.pixels, mesh, scale);
+                        }
+                    }
                 }
             }
         }
@@ -135,10 +257,11 @@ impl Canvas {
             size: [self.width, self.height],
             pixels: self
                 .pixels
-                .iter()
-                .map(|p| {
-                    let [b, g, r, _] = p.to_le_bytes();
-                    Color32::from_rgb(r, g, b)
+                .chunks_exact(self.width.next_multiple_of(4).max(1))
+                .flat_map(|row| {
+                    row[..self.width]
+                        .iter()
+                        .map(|&[b, g, r]| Color32::from_rgb(r, g, b))
                 })
                 .collect(),
         }
@@ -155,10 +278,10 @@ impl Canvas {
             let (w, h) = (self.width as i32, self.height as i32);
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biWidth = self.width.next_multiple_of(4) as i32;
             info.bmiHeader.biHeight = -h;
             info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biBitCount = 24;
             StretchDIBits(
                 dc,
                 0,
@@ -179,11 +302,25 @@ impl Canvas {
     }
 }
 // Sample at pixel centers and use half-open spans so shared edges are painted once.
-fn triangle(
-    dst: &mut [u32],
+fn draw_mesh<T: Pixel>(
+    dst: &mut [[u8; 3]],
     stride: usize,
     clip: [usize; 4],
-    tex: &ColorImage,
+    size: [usize; 2],
+    pixels: &[T],
+    mesh: &egui::Mesh,
+    scale: f32,
+) {
+    for idx in mesh.indices.chunks_exact(3) {
+        let vertices = [idx[0], idx[1], idx[2]].map(|i| mesh.vertices[i as usize]);
+        triangle(dst, stride, clip, (size, pixels), vertices, scale);
+    }
+}
+fn triangle<T: Pixel>(
+    dst: &mut [[u8; 3]],
+    stride: usize,
+    clip: [usize; 4],
+    tex: ([usize; 2], &[T]),
     vertices: [Vertex; 3],
     scale: f32,
 ) {
@@ -200,7 +337,7 @@ fn triangle(
     let textured = a.uv != egui::Pos2::ZERO || b.uv != egui::Pos2::ZERO || c.uv != egui::Pos2::ZERO;
     let solid = a.color == b.color && a.color == c.color;
     let base = a.color.to_array();
-    let [tw, th] = tex.size;
+    let [tw, th] = tex.0;
     for y in top..bottom {
         let row = y as f32 + 0.5;
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
@@ -221,7 +358,11 @@ fn triangle(
         }
         let span = &mut dst[y * stride + left..y * stride + right];
         if solid && !textured && base[3] == 255 {
-            span.fill(u32::from_le_bytes([base[2], base[1], base[0], 0]));
+            if base[0] == base[1] && base[1] == base[2] {
+                span.as_flattened_mut().fill(base[0]);
+            } else {
+                span.fill([base[2], base[1], base[0]]);
+            }
             continue;
         }
         for (i, d) in span.iter_mut().enumerate() {
@@ -241,12 +382,12 @@ fn triangle(
                 let uv = a.uv + (b.uv - a.uv) * u + (c.uv - a.uv) * v;
                 let tx = ((uv.x * tw as f32) as usize).min(tw - 1);
                 let ty = ((uv.y * th as f32) as usize).min(th - 1);
-                let sample = tex.pixels[ty * tw + tx].to_array();
+                let sample = tex.1[ty * tw + tx].rgba();
                 if sample == [0; 4] {
                     continue;
                 }
                 if solid && base == [255; 4] && sample[3] == 255 {
-                    *d = u32::from_le_bytes([sample[2], sample[1], sample[0], 0]);
+                    *d = [sample[2], sample[1], sample[0]];
                     continue;
                 }
                 for k in 0..4 {
@@ -254,16 +395,75 @@ fn triangle(
                 }
             }
             let [red, green, blue, alpha] = color;
-            let old = d.to_le_bytes();
+            let old = *d;
             let blend = |src: u8, bg: u8| {
                 src.saturating_add(((bg as u16 * (255 - alpha as u16) + 127) / 255) as u8)
             };
-            *d = u32::from_le_bytes([
+            *d = [
                 blend(blue, old[0]),
                 blend(green, old[1]),
                 blend(red, old[2]),
-                0,
-            ]);
+            ];
+        }
+    }
+}
+
+#[cfg(test)]
+mod compact_tests {
+    use super::*;
+
+    #[test]
+    fn backgrounds_match_decoded_png() {
+        for (data, file) in SCENES.iter().zip(["passage", "base", "winter"]) {
+            let expected = image::open(format!("assets/{file}.png"))
+                .unwrap()
+                .into_rgba8();
+            assert_eq!(expected.dimensions(), (434, 152));
+            assert!(data
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(expected.pixels())
+                .all(|(rgb, p)| rgb.rgba() == p.0));
+        }
+    }
+
+    #[test]
+    fn compact_font_keeps_all_channels_and_partial_updates() {
+        let mut canvas = Canvas::default();
+        let mut full = egui::FontImage::new([32, 8]);
+        let mut part = egui::FontImage::new([4, 3]);
+        for (i, value) in full.pixels.iter_mut().enumerate() {
+            *value = i as f32 / 255.;
+        }
+        part.pixels.fill(0.35);
+        for pos in [None, Some([5, 3])] {
+            let f = if let Some([x, y]) = pos {
+                for j in 0..3 {
+                    for i in 0..4 {
+                        full[(x + i, y + j)] = part[(i, j)];
+                    }
+                }
+                part.clone()
+            } else {
+                full.clone()
+            };
+            let mut delta = TexturesDelta::default();
+            delta.set.push((
+                TextureId::Managed(0),
+                egui::epaint::ImageDelta {
+                    image: ImageData::Font(f),
+                    pos,
+                    options: egui::TextureOptions::LINEAR,
+                },
+            ));
+            canvas.render(&[], delta, 1., 470, 705);
+            assert_eq!(canvas.font.len(), full.pixels.len());
+            assert!(canvas
+                .font
+                .iter()
+                .zip(full.srgba_pixels(None))
+                .all(|(v, c)| v.rgba() == c.to_array()));
         }
     }
 }

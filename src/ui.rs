@@ -5,6 +5,10 @@ use crate::{
     startup, Studio,
 };
 use egui::*;
+#[path = "effects.rs"]
+mod effects;
+pub(crate) use effects::Effects;
+use effects::*;
 #[path = "catalog.rs"]
 mod catalog;
 #[path = "palette.rs"]
@@ -38,32 +42,33 @@ fn text(u: &Ui, x: f32, y: f32, t: &str, size: f32, level: u8, align: Align2) {
         size
     };
     let f = FontId::new(size, FontFamily::Name("pixel".into()));
+    // Share one shaped label between its glow, hover colors and foreground.
+    let layout = u
+        .painter()
+        .layout_no_wrap(t.to_owned(), f, Color32::PLACEHOLDER);
+    let paint = |dx: f32, dy: f32, color| {
+        let pos = align.anchor_size(pos2(x + dx, y + dy), layout.size()).min;
+        u.painter().galley(pos, layout.clone(), color);
+    };
     if level == 255 && size == 9. {
-        for (radius, alpha) in [(1.5, 7), (3., 4), (4.5, 1)] {
-            for i in 0..12 {
-                let angle = i as f32 * std::f32::consts::TAU / 12.;
-                u.painter().text(
-                    pos2(x + radius * angle.cos(), y + radius * angle.sin()),
-                    align,
-                    t,
-                    f.clone(),
+        for (radius, alpha) in [(1.5, 16), (3., 7)] {
+            for i in 0..4 {
+                let angle = i as f32 * std::f32::consts::TAU / 4.;
+                paint(
+                    radius * angle.cos(),
+                    radius * angle.sin(),
                     Color32::from_rgba_premultiplied(alpha, alpha, alpha, alpha),
                 );
             }
         }
     } else if level >= 220 && size <= 13. {
         for (dx, dy) in [(-1., 0.), (1., 0.), (0., 1.), (0., -1.)] {
-            u.painter().text(
-                pos2(x + dx, y + dy),
-                align,
-                t,
-                f.clone(),
-                Color32::from_rgba_premultiplied(12, 12, 12, 12),
-            );
+            paint(dx, dy, Color32::from_rgba_premultiplied(12, 12, 12, 12));
         }
     }
-    u.painter().text(pos2(x, y), align, t, f, g(level));
+    paint(0., 0., g(level));
 }
+
 fn label(u: &Ui, x: f32, y: f32, t: &str) {
     text(u, x, y, t, 8., 145, Align2::LEFT_CENTER)
 }
@@ -95,6 +100,10 @@ fn tint(a: Color32, b: Color32, t: f32) -> Color32 {
 fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
     let a = click(u, rect);
     let hint = match t {
+        "20" | "32" | "64" => "Создать новый квадратный холст",
+        "КОПИРОВАТЬ" => "Скопировать код текущего прицела",
+        "ВСТАВИТЬ" => "Применить прицел из кода в буфере обмена",
+        "ОБВОДКА  >" => "Толщина, цвет и прозрачность контура",
         "X" => "Закрыть окно по настройке трея",
         "-" => "Свернуть на панель задач",
         "ПРИМЕНИТЬ" => "Выбрать рисунок и добавить его в библиотеку",
@@ -120,13 +129,10 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
         }
         _ => t,
     };
-    let a = a.on_hover_text(hint);
-    let hover = u
-        .ctx()
-        .animate_bool_with_time(a.id.with("hover"), a.hovered(), 0.12);
-    let lit = u
-        .ctx()
-        .animate_bool_with_time(a.id.with(("lit", t)), active, 0.12);
+    let a = a.hint(hint);
+    let hover = slide(u, a.id.with("hover"), a.hovered() as u8 as f32);
+    let lit = slide(u, a.id.with("lit"), active as u8 as f32);
+
     let color = accent(u);
     u.painter()
         .rect_filled(rect, 0., tint(g(17 + (hover * 20.) as u8), color, lit));
@@ -153,16 +159,18 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
 }
 fn toggle(u: &Ui, x: f32, y: f32, on: bool) -> bool {
     let rect = r(x, y - 8., 30., 16.);
-    let a = click(u, rect).on_hover_text(match (x as i32, y as i32) {
-        (_, 398) => "Запускать при входе в Windows. Включите также трей для запуска без окна",
-        (_, 430) => "Крестик скроет редактор. Правый клик в трее откроет меню выхода",
+    let a = click(u, rect).hint(match (x as i32, y as i32) {
+        (422, 366) => "Мгновенное переключение без анимаций интерфейса и логотипа",
+        (422, 430) => {
+            "Запускать SIGHTX при входе в Windows. Если включён трей, окно останется скрытым"
+        }
+        (_, 398) => "Крестик скроет редактор. Правый клик в трее откроет меню выхода",
         (_, 522) => "Направляющие не попадут в готовый прицел",
-        (83, _) => "Чёрная обводка для светлых сцен",
+        (_, 332) => "Включить или отключить обводку",
+        (83, _) => "Включить или отключить обводку",
         _ => "Точка в центре прицела",
     });
-    let t = u
-        .ctx()
-        .animate_bool_with_time(a.id.with("toggle"), on, 0.12);
+    let t = slide(u, a.id.with("toggle"), on as u8 as f32);
     panel(u, rect, 35, if on || a.hovered() { 200 } else { 68 });
     u.painter().rect_filled(
         r(x + 3. + 14. * t, y - 5., 10., 10.),
@@ -205,38 +213,10 @@ fn led(u: &Ui, light: &TextureHandle, x: f32, y: f32, on: bool) {
         u.painter().circle_filled(center, 3., g(70));
     }
 }
-pub fn header_logo(ctx: &Context) -> TextureHandle {
-    let px = (44. * ctx.pixels_per_point()).round() as u32;
-    macro_rules! logo {
-        ($n:literal) => {
-            include_bytes!(concat!(env!("OUT_DIR"), "/skull", $n, ".rgba")).as_slice()
-        };
-    }
-    let resized;
-    let data = match px {
-        44 => logo!(44),
-        55 => logo!(55),
-        66 => logo!(66),
-        77 => logo!(77),
-        88 => logo!(88),
-        132 => logo!(132),
-        _ => {
-            let source = image::RgbaImage::from_raw(132, 132, logo!(132).to_vec()).unwrap();
-            resized =
-                image::imageops::resize(&source, px, px, image::imageops::FilterType::Lanczos3);
-            resized.as_raw()
-        }
-    };
-    ctx.load_texture(
-        "header",
-        ColorImage::from_rgba_premultiplied([px as usize; 2], data),
-        TextureOptions::LINEAR,
-    )
-}
 pub fn texture(ctx: &Context, c: &Config) -> TextureHandle {
     ctx.load_texture(
         "cross",
-        ColorImage::from_rgba_unmultiplied([101, 101], c.render().as_raw()),
+        ColorImage::from_rgba_unmultiplied(crate::model::TEXTURE_SIZE, c.render().as_raw()),
         TextureOptions::NEAREST,
     )
 }
@@ -252,7 +232,10 @@ pub fn thumbnail(ctx: &Context, s: &Sight, i: usize) -> TextureHandle {
     let radius = img
         .enumerate_pixels()
         .filter(|(_, _, p)| p[3] > 0)
-        .map(|(x, y, _)| x.abs_diff(50).max(y.abs_diff(50)))
+        .map(|(x, y, _)| {
+            x.abs_diff(crate::model::MID)
+                .max(y.abs_diff(crate::model::MID))
+        })
         .max()
         .unwrap_or(1);
     let scale = (13.0 / (radius.max(1) as f32)).min(1.0);
@@ -261,7 +244,7 @@ pub fn thumbnail(ctx: &Context, s: &Sight, i: usize) -> TextureHandle {
         if p[3] == 0 {
             continue;
         }
-        let to = |n: u32| (16. + ((n as f32 - 50.) * scale).round()) as u32;
+        let to = |n: u32| (16. + ((n as f32 - crate::model::MID as f32) * scale).round()) as u32;
         let pixel = mini.get_pixel_mut(to(x), to(y));
         if pixel[3] == 0 || p.0[..3].iter().any(|&v| v > 0) {
             *pixel = *p
@@ -277,11 +260,18 @@ impl Studio {
     pub fn draw(&mut self, u: &mut Ui) {
         let extra = if self.page == 1 { 124. } else { 0. };
         let width = 470. + extra;
-        let height = [705., 698., 436., 634., 630.][self.page];
+        let height = [705., 698., 436., 672., 630.][self.page];
         let color = ACCENTS[self.c.accent % ACCENTS.len()];
         u.ctx()
             .data_mut(|d| d.insert_temp(Id::new("sightx-accent"), color));
         let ctx = u.ctx().clone();
+        let off = self.c.no_animations || self.smoke > 0;
+        set_quiet(u, off);
+        if off {
+            self.fx.booted = true;
+            self.fx.boot = None;
+            self.fx.fade = None;
+        }
         if self.height != height {
             self.height = height;
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(width, height)))
@@ -296,15 +286,18 @@ impl Studio {
         if header.drag_started() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag)
         }
-        if self.logo.size()[0] != (44. * ctx.pixels_per_point()).round() as usize {
-            self.logo = header_logo(&ctx);
+        if !self.fx.booted {
+            // Let the window become visible before the one-shot entrance starts.
+            self.fx.boot = Some(ctx.input(|i| i.time) + 0.18);
+            self.fx.booted = true;
         }
-        u.painter().image(
-            self.logo.id(),
-            r(18., 19., 44., 44.),
-            r(0., 0., 1., 1.),
-            Color32::WHITE,
-        );
+        if let Some(k) = progress(u, &mut self.fx.boot, 0.58) {
+            self.logo.assemble(u, k);
+        } else if quiet(u) {
+            self.logo.still(u)
+        } else {
+            self.logo.paint(u, color)
+        }
         text(u, 73., 31., "SIGHTX", 13., 255, Align2::LEFT_CENTER);
         text(
             u,
@@ -341,7 +334,7 @@ impl Studio {
         {
             let tab = (width - 2.) / 4.;
             let x = 1. + tab * i as f32;
-            let a = click(u, r(x, 78., tab, 43.)).on_hover_text(
+            let a = click(u, r(x, 78., tab, 43.)).hint(
                 [
                     "Форма, цвет и предпросмотр",
                     "Рисование и симметрия",
@@ -350,12 +343,8 @@ impl Studio {
                 ][i],
             );
             let on = self.page == i;
-            let k = if self.smoke > 0 {
-                on as u8 as f32
-            } else {
-                ctx.animate_bool_with_time(a.id.with("tab"), on, 0.12)
-            };
-            let hover = ctx.animate_bool_with_time(a.id.with("tab_hover"), a.hovered(), 0.12);
+            let k = slide(u, a.id.with("tab"), on as u8 as f32);
+            let hover = slide(u, a.id.with("tab_hover"), a.hovered() as u8 as f32);
             panel(u, a.rect, 7 + (13. * k + 7. * hover) as u8, 28);
             text(
                 u,
@@ -372,22 +361,31 @@ impl Studio {
                 },
                 Align2::CENTER_CENTER,
             );
-            if k > 0. {
-                let w = (tab - 36.) * k;
-                u.painter()
-                    .rect_filled(r(x + (tab - w) / 2., 119., w, 2.), 0., color);
-            }
             if a.clicked() {
                 self.page = i;
                 self.listen(None);
                 ctx.request_repaint()
             }
         }
+        let tab = (width - 2.) / 4.;
+        let at = slide(
+            u,
+            Id::new("underline"),
+            if self.page == 4 { 0. } else { self.page as f32 },
+        );
+        u.painter()
+            .rect_filled(r(19. + tab * at, 119., tab - 36., 2.), 0., color);
         if self.page != 0 && self.palette.is_some() {
             self.refresh_preview();
+            self.fx.edge_color = false;
         }
         if self.page != 0 {
+            self.fx.edge = false;
             self.scene = None;
+        }
+        if self.page != 4 {
+            self.standards.clear();
+            self.catalog.clear();
         }
         if self.page != 1 {
             self.board_tex = None;
@@ -455,6 +453,102 @@ impl Studio {
             Align2::RIGHT_CENTER,
         )
     }
+    fn edge_view(&mut self, u: &mut Ui) {
+        let slot = self.c.recent.iter().position(|s| *s == self.c.sight);
+        let old = self.c.edge;
+        label(u, 17., 332., "02 / ОБВОДКА");
+        let was_on = self.c.outline;
+        if toggle(u, 422., 332., self.c.outline) {
+            self.c.outline = !self.c.outline;
+        }
+        for (j, (i, name, lo, hi)) in [(0, "ТОЛЩИНА", 1, 4), (4, "НЕПРОЗРАЧНОСТЬ", 0, 100)]
+            .into_iter()
+            .enumerate()
+        {
+            let y = 377. + j as f32 * 42.;
+            label(u, 17., y, name);
+            let a = u
+                .interact(
+                    r(138., y - 12., 270., 24.),
+                    Id::new(("edge", i)),
+                    Sense::click_and_drag(),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand);
+            if a.is_pointer_button_down_on() {
+                if let Some(pos) = a.interact_pointer_pos() {
+                    self.c.edge[i] = lo
+                        + (((pos.x - 142.) / 260.).clamp(0., 1.) * (hi - lo) as f32).round() as u8;
+                }
+            }
+            let v = self.c.edge[i];
+            let x = 260. * (v - lo) as f32 / (hi - lo) as f32;
+            panel(u, r(142., y - 2., 260., 4.), 52, 0);
+            panel(u, r(142., y - 2., x, 4.), 235, 0);
+            u.painter().circle_filled(pos2(142. + x, y), 6.5, accent(u));
+            let n = v;
+            text(
+                u,
+                453.,
+                y,
+                &format!("{n}{}", if i == 0 { " PX" } else { "%" }),
+                8.,
+                230,
+                Align2::RIGHT_CENTER,
+            );
+        }
+        label(u, 17., 461., "ЦВЕТ ОБВОДКИ");
+        for (j, col) in [
+            [0, 0, 0],
+            [255, 255, 255],
+            [54, 231, 255],
+            [255, 69, 69],
+            [255, 223, 69],
+            [199, 125, 255],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = r(17. + j as f32 * 35., 480., 26., 26.);
+            panel(u, rect, 8, 68);
+            selection(u, rect, self.c.edge[1..4] == col);
+            u.painter().rect_filled(
+                rect.shrink(3.),
+                0.,
+                Color32::from_rgb(col[0], col[1], col[2]),
+            );
+            if click(u, rect).clicked() {
+                self.c.edge[1..4].copy_from_slice(&col);
+            }
+        }
+        let [_, a, b, c, _] = self.c.edge;
+        u.painter()
+            .rect_filled(r(237., 480., 48., 26.), 0., Color32::from_rgb(a, b, c));
+        if button(u, r(307., 478., 146., 30.), "СВОЙ ЦВЕТ", false) {
+            self.fx.edge_color = true;
+            self.palette = Some(Palette::new(&self.ctx, &format!("#{a:02x}{b:02x}{c:02x}")));
+            self.ctx.request_repaint();
+        }
+        if button(u, r(17., 567., 170., 37.), "СБРОСИТЬ", false) {
+            self.c.edge = [1, 0, 0, 0, 100];
+        }
+        if button(u, r(198., 567., 255., 37.), "ГОТОВО", true)
+            || u.input(|i| i.key_pressed(Key::Escape))
+        {
+            self.fx.edge = false;
+            self.ctx.request_repaint();
+        }
+        if old != self.c.edge || was_on != self.c.outline {
+            if old != self.c.edge {
+                self.c.outline = true;
+            }
+            if let Some(i) = slot {
+                self.c.recent.remove(i);
+                self.activate()
+            } else {
+                self.changed()
+            }
+        }
+    }
     fn cross(&mut self, u: &mut Ui) {
         label(u, 17., 142., "01 / ПРЕДПРОСМОТР");
         let area = r(17., 157., 436., 154.);
@@ -465,8 +559,8 @@ impl Studio {
             .iter()
             .position(|&id| id == self.c.background)
             .unwrap_or(3); // Retired winter scene falls back to Winter.
-        let preview = click(u, area)
-            .on_hover_text("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
+        let preview =
+            click(u, area).hint("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
         if button(u, r(265., 131., 27., 21.), "<", false) || preview.secondary_clicked() {
             index = (index + order.len() - 1) % order.len();
         }
@@ -476,9 +570,20 @@ impl Studio {
         let bg = order[index];
         text(u, 359., 142., names[bg], 8., 217, Align2::CENTER_CENTER);
         if bg != self.c.background {
+            self.fx.last_bg = self.c.background;
+            self.fx.fade = Some(u.input(|i| i.time));
             self.c.background = bg;
-            self.scene = None;
             self.schedule_save();
+        }
+        // Fade through charcoal so the previous scene never needs its own cache.
+        let transition = progress(u, &mut self.fx.fade, 0.15);
+        let bg = if transition.is_some_and(|k| k < 0.5) {
+            self.fx.last_bg
+        } else {
+            bg
+        };
+        if bg < 3 {
+            self.scene = None;
         }
         panel(
             u,
@@ -491,28 +596,10 @@ impl Studio {
             42,
         );
         if bg >= 3 {
-            let files: [&[u8]; 3] = [
-                include_bytes!("../assets/passage.png"),
-                include_bytes!("../assets/base.png"),
-                include_bytes!("../assets/winter.png"),
-            ];
-            if self.scene.as_ref().map(|v| v.0) != Some(bg) {
-                let im = image::load_from_memory(files[bg - 3])
-                    .expect("built-in scene")
-                    .into_rgba8();
-                self.scene = Some((
-                    bg,
-                    u.ctx().load_texture(
-                        "STALZONE",
-                        ColorImage::from_rgba_unmultiplied([434, 152], im.as_raw()),
-                        TextureOptions::LINEAR,
-                    ),
-                ));
-            }
-            if let Some((_, tex)) = &self.scene {
-                u.painter()
-                    .image(tex.id(), area.shrink(1.), r(0., 0., 1., 1.), Color32::WHITE);
-            }
+            let id = TextureId::User((bg - 3) as u64);
+            self.scene = Some(id);
+            u.painter()
+                .image(id, area.shrink(1.), r(0., 0., 1., 1.), Color32::WHITE);
         }
         if bg == 0 {
             for i in 0..27 {
@@ -543,19 +630,31 @@ impl Studio {
             }
         }
         let p = u.ctx().pixels_per_point();
+        if let Some(k) = transition {
+            u.painter().rect_filled(
+                area.shrink(1.),
+                0.,
+                Color32::from_black_alpha(((1. - (2. * k - 1.).abs()) * 245.) as u8),
+            );
+        }
         let center = area.center();
+
         let origin = pos2(
-            ((center.x * p).round() - 50.) / p,
-            ((center.y * p).round() - 50.) / p,
+            ((center.x * p).round() - crate::model::MID as f32) / p,
+            ((center.y * p).round() - crate::model::MID as f32) / p,
         );
         u.painter().image(
             self.preview.id(),
-            Rect::from_min_size(origin, vec2(101., 101.) / p),
+            Rect::from_min_size(origin, Vec2::splat(crate::model::N as f32) / p),
             r(0., 0., 1., 1.),
             Color32::WHITE,
         );
         if self.palette.is_some() {
             self.palette_view(u);
+            return;
+        }
+        if self.fx.edge {
+            self.edge_view(u);
             return;
         }
         label(u, 17., 332., "02 / ПАРАМЕТРЫ ПРИЦЕЛА");
@@ -598,9 +697,10 @@ impl Studio {
                 let a = u
                     .interact(rect, Id::new(name), Sense::click_and_drag())
                     .on_hover_cursor(CursorIcon::PointingHand);
-                let a = a.on_hover_text(format!("{} · {}–{}", name, lo, hi));
+                let a = a.hint(format!("{} · {}–{}", name, lo, hi));
                 if a.is_pointer_button_down_on() {
                     if let Some(pos) = a.interact_pointer_pos() {
+                        let old = v;
                         v = lo
                             + (((pos.x - 141.) / 265.).clamp(0., 1.) * (hi - lo) as f32).round()
                                 as i32;
@@ -610,7 +710,7 @@ impl Studio {
                             2 => self.c.gap = v,
                             _ => self.c.alpha = v as u8,
                         }
-                        changed = true
+                        changed |= old != v
                     }
                 }
             }
@@ -658,6 +758,7 @@ impl Studio {
             );
             u.painter()
                 .rect_filled(rect.shrink(2.), 0., Color32::from_hex(color).unwrap());
+            selection(u, rect, (!bitmap || self.c.tint) && self.c.color == *color);
             if click(u, rect).clicked() {
                 self.c.color = color.to_string();
                 self.c.tint = bitmap;
@@ -669,7 +770,7 @@ impl Studio {
         panel(u, swatch, 8, 85);
         u.painter()
             .rect_filled(swatch.shrink(2.), 0., Color32::from_rgb(a, b, c));
-        let custom = click(u, swatch).on_hover_text("Выбрать свой цвет");
+        let custom = click(u, swatch).hint("Выбрать свой цвет");
         if button(u, r(327., 457., 126., 28.), "СВОЙ ЦВЕТ", false) || custom.clicked() {
             self.palette = Some(Palette::new(&self.ctx, &self.c.color));
             self.ctx.request_repaint();
@@ -686,6 +787,10 @@ impl Studio {
         {
             self.c.dot = !self.c.dot;
             changed = true
+        }
+        if button(u, r(310., 511., 143., 25.), "ОБВОДКА  >", false) {
+            self.fx.edge = true;
+            self.ctx.request_repaint();
         }
         label(u, 17., 548., "05 / БЫСТРЫЙ ВЫБОР");
         text(
@@ -713,7 +818,7 @@ impl Studio {
                     100,
                     Align2::CENTER_CENTER,
                 );
-                if a.on_hover_text("Добавить PNG").clicked() {
+                if a.hint("Добавить PNG").clicked() {
                     self.pick_png()
                 }
                 continue;
@@ -768,7 +873,7 @@ impl Studio {
                 .find(&self.c.recent[i])
                 .map(|index| self.library.items[index].label())
                 .unwrap_or_else(|| self.c.recent[i].title().to_owned());
-            if a.on_hover_text(format!(
+            if a.hint(format!(
                 "{title}\nПеретащите для перестановки\nПКМ — убрать из слотов"
             ))
             .clicked()
@@ -839,10 +944,10 @@ impl Studio {
                 self.draft.page = (self.draft.page + 1).min((total - 1) / 3);
             }
         }
-        panel(u, r(471., 390., 104., 75.), 8, 45);
+        panel(u, r(471., 390., 104., 70.), 8, 45);
         let start = self.draft.page * 3;
         for index in start..(start + 3).min(total) {
-            let rect = r(472., 391. + 25. * (index - start) as f32, 102., 23.);
+            let rect = r(472., 391. + 23. * (index - start) as f32, 102., 22.);
             let response = click(u, rect);
             let active = index == self.draft.active;
             let name = self.draft.entries[index]
@@ -886,19 +991,24 @@ impl Studio {
                 self.ctx.request_repaint();
                 break;
             }
-            if response
-                .on_hover_text("ЛКМ — открыть   ПКМ — закрыть")
-                .clicked()
-            {
+            if response.hint("ЛКМ — открыть   ПКМ — закрыть").clicked() {
                 self.draft.select(index);
                 self.status = "ЭСКИЗ ОТКРЫТ";
                 self.ctx.request_repaint();
             }
         }
-        if button(u, r(471., 473., 104., 27.), "НОВЫЙ 20 X 20", false) {
-            self.draft.add(crate::editor::Draft::blank());
-            self.status = "НОВЫЙ ЭСКИЗ";
-            self.ctx.request_repaint();
+        label(u, 471., 469., "НОВЫЙ ХОЛСТ");
+        for (i, n) in [20, 32, 64].into_iter().enumerate() {
+            if button(
+                u,
+                r(471. + 36. * i as f32, 480., 32., 23.),
+                &n.to_string(),
+                false,
+            ) {
+                self.draft.add(crate::editor::Draft::sized(n));
+                self.status = "НОВЫЙ ЭСКИЗ";
+                self.ctx.request_repaint();
+            }
         }
     }
     fn edit(&mut self, u: &mut Ui) {
@@ -921,7 +1031,29 @@ impl Studio {
         let a = u
             .interact(board, Id::new("grid"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::Crosshair);
-        let cell = 440. / side as f32;
+        let base = pos2(18., 160.);
+        if a.hovered() {
+            let wheel = u.input(|i| i.raw_scroll_delta.y);
+            if wheel != 0. {
+                let anchor =
+                    (u.input(|i| i.pointer.hover_pos()).unwrap_or(board.center()) - base) / 440.;
+                let prev = self.draft.zoom;
+                self.draft.zoom = (prev * if wheel > 0. { 1.25 } else { 0.8 }).clamp(1., 8.);
+                let z = self.draft.zoom;
+                self.draft.offset = (self.draft.offset + anchor * (1. / prev - 1. / z))
+                    .clamp(Vec2::ZERO, Vec2::splat(1. - 1. / z));
+                self.draft.end();
+            }
+            if u.input(|i| i.pointer.button_down(PointerButton::Middle)) {
+                let z = self.draft.zoom;
+                self.draft.offset = (self.draft.offset
+                    - u.input(|i| i.pointer.delta()) / (440. * z))
+                    .clamp(Vec2::ZERO, Vec2::splat(1. - 1. / z));
+            }
+        }
+        let zoom = self.draft.zoom;
+        let origin = base - self.draft.offset * 440. * zoom;
+        let cell = 440. * zoom / side as f32;
         let pen = self.draft.ink(&self.c.sight);
         let pointer = u.input(|i| i.pointer.clone());
         let tool = [PointerButton::Secondary, PointerButton::Primary]
@@ -937,8 +1069,12 @@ impl Studio {
             if pointer.button_pressed(button) {
                 self.draft.end()
             }
-            self.draft
-                .paint(button, index(pos.x - 18.), index(pos.y - 160.), pen);
+            self.draft.paint(
+                button,
+                index(pos.x - origin.x),
+                index(pos.y - origin.y),
+                pen,
+            );
             if pointer.button_released(button) {
                 self.draft.end()
             }
@@ -965,21 +1101,39 @@ impl Studio {
         u.painter().image(
             self.board_tex.as_ref().unwrap().id(),
             board.shrink(1.),
-            r(0., 0., 1., 1.),
+            Rect::from_min_size(self.draft.offset.to_pos2(), Vec2::splat(1. / zoom)),
             Color32::WHITE,
         );
         let px = u.ctx().pixels_per_point();
         for k in 1..side {
             let at = |origin: f32| ((origin + k as f32 * cell) * px).round() / px;
-            panel(u, r(at(18.), 160., 1. / px, 440.), 8, 0);
-            panel(u, r(18., at(160.), 440., 1. / px), 8, 0);
+            let (x, y) = (at(origin.x), at(origin.y));
+            if (18.0..458.).contains(&x) {
+                panel(u, r(x, 160., 1. / px, 440.), 8, 0)
+            }
+            if (160.0..600.).contains(&y) {
+                panel(u, r(18., y, 440., 1. / px), 8, 0)
+            }
         }
         label(u, 471., 522., "ЦЕНТР");
         if toggle(u, 545., 522., self.show_center) {
             self.show_center = !self.show_center;
         }
         if self.show_center {
-            self.center_guides(u, board.shrink(1.));
+            if zoom == 1. {
+                self.center_guides(u, board.shrink(1.));
+            } else {
+                let center = origin + Vec2::splat(220. * zoom);
+                u.painter().with_clip_rect(board.shrink(1.)).rect_stroke(
+                    Rect::from_center_size(
+                        center,
+                        Vec2::splat(if side % 2 == 0 { cell * 2. } else { cell }),
+                    ),
+                    0.,
+                    (1., Color32::WHITE),
+                    StrokeKind::Inside,
+                );
+            }
         }
         for (i, (key, action)) in [("ЛКМ", "Рисовать"), ("ПКМ", "Стирать")].iter().enumerate()
         {
@@ -1003,24 +1157,33 @@ impl Studio {
             u,
             17.,
             622.,
-            "Изменения появятся на экране после применения.",
+            "Колесо — масштаб   Зажми колесо — перемещение",
             8.,
             160,
             Align2::LEFT_CENTER,
         );
+        if button(
+            u,
+            r(471., 609., 104., 24.),
+            &format!("{}% / 1:1", (zoom * 100.).round() as i32),
+            false,
+        ) {
+            self.draft.zoom = 1.;
+            self.draft.offset = Vec2::ZERO;
+            self.ctx.request_repaint();
+        }
         label(u, 471., 547., "ЭКСПОРТ");
         if button(u, r(471., 563., 104., 28.), "СОХРАНИТЬ PNG", false) {
             if self.draft.empty() {
                 self.status = "СЕТКА ПУСТА";
                 return;
             }
-            if let Some(p) = rfd::FileDialog::new()
-                .add_filter("PNG", &["png"])
-                .set_file_name("sightx.png")
-                .save_file()
-            {
+            if let Some(p) = crate::picker::choose(crate::picker::Kind::SavePng) {
                 let im = self.draft.export(&self.c.sight);
-                self.status = if im.save_with_format(p, image::ImageFormat::Png).is_ok() {
+                self.status = if !self.library.protected(&p)
+                    && p != self.path
+                    && im.save_with_format(p, image::ImageFormat::Png).is_ok()
+                {
                     "PNG СОХРАНЁН"
                 } else {
                     "ОШИБКА ЗАПИСИ"
@@ -1040,7 +1203,7 @@ impl Studio {
         {
             let y = 181. + i as f32 * 58.;
             let control = click(u, r(17., y - 22., 250., 44.))
-                .on_hover_text("Включить или отключить назначение без сброса клавиши");
+                .hint("Включить или отключить назначение без сброса клавиши");
             if control.clicked() {
                 self.listen(None);
                 self.c.enabled[i] = !self.c.enabled[i];
@@ -1178,40 +1341,52 @@ impl Studio {
             u.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1_f32,g(55));
             ComboBox::from_id_salt("api").width(436.).selected_text(api.label()).show_ui(u,|u|{
                 for item in Api::ALL {u.selectable_value(&mut api,item,item.label());}
-            }).response.on_hover_text("STALZONE: проверяется запущенный рендер по журналу игры.\nЕсли API неизвестен или отличается, прицел скрыт.");
+            }).response.hint("STALZONE: проверяется запущенный рендер по журналу игры.\nЕсли API неизвестен или отличается, прицел скрыт.");
         });
         if api != self.c.api {
             self.c.api = api;
             self.changed();
         }
         label(u, 17., 299., "ИМПОРТ ПРИЦЕЛА");
-        let area = r(17., 311., 436., 66.);
-        let a = click(u, area).on_hover_text("Выберите PNG с прозрачным фоном до 16 МиБ");
+        let area = r(17., 311., 436., 36.);
+        let a = click(u, area).hint("Выберите PNG с прозрачным фоном до 16 МиБ");
         panel(u, area, 13, if a.hovered() { 190 } else { 64 });
         text(
             u,
             235.,
-            333.,
-            "Добавить пресет PNG",
-            12.,
-            223,
-            Align2::CENTER_CENTER,
-        );
-        text(
-            u,
-            235.,
-            353.,
-            "Перетащите файл или нажмите здесь",
-            11.,
+            329.,
+            "Перетащите PNG или нажмите здесь",
+            10.,
             148,
             Align2::CENTER_CENTER,
         );
         if a.clicked() {
             self.pick_png()
         }
-        label(u, 17., 398., "ЗАПУСКАТЬ С WINDOWS");
+        label(u, 17., 366., "ОТКЛЮЧИТЬ ВСЕ АНИМАЦИИ");
+        if toggle(u, 422., 366., self.c.no_animations) {
+            self.c.no_animations = !self.c.no_animations;
+            self.schedule_save();
+            self.status = if self.c.no_animations {
+                "АНИМАЦИИ ОТКЛЮЧЕНЫ"
+            } else {
+                "АНИМАЦИИ ВКЛЮЧЕНЫ"
+            };
+            self.ctx.request_repaint();
+        }
         let previous = (self.autostart, self.c.close_to_tray);
-        if toggle(u, 422., 398., self.autostart) {
+        label(u, 17., 398., "ОСТАВЛЯТЬ ПРОГРАММУ В ТРЕЕ");
+        if toggle(u, 422., 398., self.c.close_to_tray) {
+            self.c.close_to_tray = !self.c.close_to_tray;
+            self.schedule_save();
+            self.status = if self.c.close_to_tray {
+                "КРЕСТИК СКРОЕТ ОКНО В ТРЕЙ"
+            } else {
+                "КРЕСТИК ЗАКРОЕТ ПРОГРАММУ"
+            };
+        }
+        label(u, 17., 430., "ЗАПУСКАТЬ С WINDOWS");
+        if toggle(u, 422., 430., self.autostart) {
             match startup::set(!self.autostart) {
                 Ok(()) => {
                     self.autostart = !self.autostart;
@@ -1224,16 +1399,6 @@ impl Studio {
                 Err(_) => self.status = "ОШИБКА АВТОЗАПУСКА",
             }
         }
-        label(u, 17., 430., "ОСТАВЛЯТЬ ПРОГРАММУ В ТРЕЕ");
-        if toggle(u, 422., 430., self.c.close_to_tray) {
-            self.c.close_to_tray = !self.c.close_to_tray;
-            self.schedule_save();
-            self.status = if self.c.close_to_tray {
-                "КРЕСТИК СКРОЕТ ОКНО В ТРЕЙ"
-            } else {
-                "КРЕСТИК ЗАКРОЕТ ПРОГРАММУ"
-            };
-        }
         if self.autostart && self.c.close_to_tray && previous != (true, true) {
             self.status = "ПРИ ВХОДЕ В WINDOWS — СРАЗУ В ТРЕЙ";
         }
@@ -1241,7 +1406,7 @@ impl Studio {
         label(u, 17., 475., "АКЦЕНТ ИНТЕРФЕЙСА");
         for (i, &c) in ACCENTS.iter().enumerate() {
             let area = r(245. + 36. * i as f32, 463., 28., 24.);
-            let a = click(u, area).on_hover_text(
+            let a = click(u, area).hint(
                 [
                     "Монохромный",
                     "Ледяной",
@@ -1264,6 +1429,7 @@ impl Studio {
                 },
             );
             u.painter().rect_filled(area.shrink(4.), 0., c);
+            selection(u, area, i == self.c.accent);
             if a.clicked() {
                 self.c.accent = i;
                 self.schedule_save();
@@ -1272,10 +1438,7 @@ impl Studio {
         }
         label(u, 17., 511., "БИБЛИОТЕКА");
         if button(u, r(187., 498., 128., 27.), "ИМПОРТ JSON", false) {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("SIGHTX", &["json"])
-                .pick_file()
-            {
+            if let Some(path) = crate::picker::choose(crate::picker::Kind::OpenLibrary) {
                 self.status = match self.library.import(&path) {
                     Ok(0) => "БИБЛИОТЕКА ОБЪЕДИНЕНА",
                     Ok(_) => "ПРИЦЕЛЫ ИМПОРТИРОВАНЫ",
@@ -1284,11 +1447,7 @@ impl Studio {
             }
         }
         if button(u, r(325., 498., 128., 27.), "ЭКСПОРТ JSON", false) {
-            if let Some(path) = rfd::FileDialog::new()
-                .add_filter("SIGHTX", &["json"])
-                .set_file_name("SIGHTX-library.json")
-                .save_file()
-            {
+            if let Some(path) = crate::picker::choose(crate::picker::Kind::SaveLibrary) {
                 self.library.remember(&self.c.sight);
                 self.status = if path != self.path && self.library.export(&path).is_ok() {
                     "БИБЛИОТЕКА СОХРАНЕНА"
@@ -1297,17 +1456,48 @@ impl Studio {
                 };
             }
         }
-        label(u, 17., 550., "ОБНОВЛЕНИЯ");
+        label(u, 17., 550., "КОД ПРИЦЕЛА");
+        if button(u, r(187., 537., 128., 27.), "КОПИРОВАТЬ", false) {
+            self.status = if crate::share::copy(&self.c.sight).is_some() {
+                "КОД СКОПИРОВАН"
+            } else {
+                "БУФЕР ОБМЕНА НЕДОСТУПЕН"
+            };
+            self.ctx.request_repaint();
+        }
+        if button(u, r(325., 537., 128., 27.), "ВСТАВИТЬ", false) {
+            if let Some(mut s) = crate::share::paste() {
+                if let Some(existing) = self.library.items.iter().find(|p| {
+                    let mut v = s.clone();
+                    v.copy_id = p.sight.copy_id;
+                    v == p.sight
+                }) {
+                    s.copy_id = existing.sight.copy_id;
+                } else if self.library.items.iter().any(|p| p.sight.same_design(&s))
+                    || self.c.sight.same_design(&s) && self.c.sight != s
+                {
+                    s.copy_id = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_nanos() as u64;
+                }
+                self.use_sight(s);
+            } else {
+                self.status = "В БУФЕРЕ НЕТ КОДА SIGHTX";
+                self.ctx.request_repaint();
+            }
+        }
+        label(u, 17., 589., "ОБНОВЛЕНИЯ");
         text(
             u,
             306.,
-            550.,
+            589.,
             self.updates.state,
             7.,
             163,
             Align2::RIGHT_CENTER,
         );
-        if button(u, r(325., 537., 128., 27.), "ПРОВЕРИТЬ", false) {
+        if button(u, r(325., 576., 128., 27.), "ПРОВЕРИТЬ", false) {
             self.updates.start(self.ctx.clone());
         }
         if self.library.blocked {
@@ -1315,10 +1505,7 @@ impl Studio {
         }
     }
     fn pick_png(&mut self) {
-        if let Some(p) = rfd::FileDialog::new()
-            .add_filter("PNG", &["png"])
-            .pick_file()
-        {
+        if let Some(p) = crate::picker::choose(crate::picker::Kind::OpenPng) {
             self.import(p)
         }
     }

@@ -2246,11 +2246,13 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "sightx"
-version = "0.6.9"
+version = "0.7.0"
 dependencies = [
+ "base64",
  "egui",
  "egui-winit",
  "image",
+ "miniz_oxide 0.8.9",
  "pollster",
  "raw-window-handle",
  "resvg",

@@ -73,11 +73,46 @@ fn hwnd(window: &Window) -> HWND {
     };
     w.hwnd.get() as HWND
 }
-fn suspend(canvas: &mut Canvas, app: &mut Studio) {
-    canvas.suspend(
-        app.scene.take().map(|(_, tex)| tex.id()),
-        app.board_tex.take().map(|tex| tex.id()),
-    );
+pub(crate) fn suspend(canvas: &mut Canvas, app: &mut Studio) {
+    app.scene = None;
+    app.logo.suspend();
+    canvas.suspend(app.board_tex.take().map(|tex| tex.id()));
+    if app.fonts_parked {
+        return;
+    }
+    // Windows may omit WM_PAINT once the editor is hidden. Apply the empty
+    // font set immediately, without replaying input or touching the worker.
+    let ctx = &app.ctx;
+    let mut input = egui::RawInput {
+        max_texture_side: Some(1024),
+        focused: false,
+        ..Default::default()
+    };
+    input
+        .viewports
+        .get_mut(&ViewportId::ROOT)
+        .unwrap()
+        .native_pixels_per_point = ctx.native_pixels_per_point();
+    ctx.set_fonts(egui::FontDefinitions::empty());
+    let output = ctx.run(input, |_| {});
+    canvas.render(&[], output.textures_delta, output.pixels_per_point, 0, 0);
+    app.fonts_parked = true;
+    {
+        // Ask the process allocator once to return unused heap pages.
+        // This does not discard live data or trim the process working set.
+        use windows_sys::Win32::System::Memory::{
+            GetProcessHeap, HeapOptimizeResources, HeapSetInformation,
+        };
+        let info = [1u32, 0]; // HEAP_OPTIMIZE_RESOURCES_INFORMATION v1, flags=0
+        unsafe {
+            HeapSetInformation(
+                GetProcessHeap(),
+                HeapOptimizeResources,
+                info.as_ptr().cast(),
+                std::mem::size_of_val(&info),
+            );
+        }
+    }
 }
 fn close(
     events: &ActiveEventLoop,
@@ -128,7 +163,9 @@ pub fn run(session: PathBuf, smoke: bool) -> Result<(), Box<dyn std::error::Erro
     let proxy = events.create_proxy();
     let ctx = Context::default();
     ctx.set_request_repaint_callback(move |req| {
-        if let Some(deadline) = Instant::now().checked_add(req.delay) {
+        if let Some(deadline) =
+            Instant::now().checked_add(req.delay.max(std::time::Duration::from_millis(16)))
+        {
             let _ = proxy.send_event(deadline);
         }
     });
@@ -234,7 +271,12 @@ impl ApplicationHandler<Instant> for Desktop {
         let response = state.on_window_event(w, &event);
         if !matches!(event, WindowEvent::RedrawRequested) {
             if response.repaint {
-                w.request_redraw()
+                if matches!(event, WindowEvent::CursorMoved { .. }) {
+                    let deadline = Instant::now() + std::time::Duration::from_millis(12);
+                    self.wake = Some(self.wake.map_or(deadline, |old| old.min(deadline)));
+                } else {
+                    w.request_redraw()
+                }
             }
             return;
         }
@@ -263,6 +305,10 @@ impl ApplicationHandler<Instant> for Desktop {
             && size.width > 0
             && size.height > 0
             && !w.is_minimized().unwrap_or(false);
+        if visible && studio.fonts_parked {
+            ctx.set_fonts(Studio::editor_fonts());
+            studio.fonts_parked = false;
+        }
         let output = ctx.run(input, |ctx| studio.update(ctx, visible));
         state.handle_platform_output(w, output.platform_output);
         let scale = output.pixels_per_point;

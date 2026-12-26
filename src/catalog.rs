@@ -88,7 +88,7 @@ fn star(u: &Ui, rect: Rect, on: bool) -> bool {
         }
     }
     u.painter().add(Shape::mesh(mesh));
-    a.on_hover_text(if on {
+    a.hint(if on {
         "Убрать из избранного"
     } else {
         "В избранное"
@@ -121,11 +121,11 @@ impl Studio {
                 pair.remove(index);
             } else {
                 let image = sight.render();
-                let extent = crate::model::ink_bounds(image.as_raw(), 101)
+                let extent = crate::model::ink_bounds(image.as_raw(), crate::model::N)
                     .map_or((0, 0), |(_, _, w, h)| (w, h));
                 let texture = self.ctx.load_texture(
                     "compare",
-                    ColorImage::from_rgba_unmultiplied([101, 101], image.as_raw()),
+                    ColorImage::from_rgba_unmultiplied(crate::model::TEXTURE_SIZE, image.as_raw()),
                     TextureOptions::NEAREST,
                 );
                 pair.push(Sample {
@@ -157,10 +157,11 @@ impl Studio {
             );
             panel(u, r(x + 9., 207., 196., 132.), 19, 39);
             let px = u.ctx().pixels_per_point();
-            let origin = ((vec2(x + 107., 273.) * px).round() - vec2(50., 50.)) / px;
+            let origin =
+                ((vec2(x + 107., 273.) * px).round() - Vec2::splat(crate::model::MID as f32)) / px;
             u.painter().image(
                 s.texture.id(),
-                Rect::from_min_size(origin.to_pos2(), Vec2::splat(101. / px)),
+                Rect::from_min_size(origin.to_pos2(), Vec2::splat(crate::model::N as f32 / px)),
                 r(0., 0., 1., 1.),
                 Color32::WHITE,
             );
@@ -306,6 +307,7 @@ impl Studio {
                 186,
                 Align2::CENTER_CENTER,
             );
+            target(u, &a);
             if star(u, rect, self.library.find(&s).is_some()) {
                 self.library.star_standard(s);
                 self.refresh_shelf(self.library_page);
@@ -435,6 +437,7 @@ impl Studio {
                 201,
                 Align2::CENTER_CENTER,
             );
+            target(u, &a);
             let standard = card.sight.is_standard();
             if star(u, rect, card.favorite) {
                 if standard {
@@ -485,9 +488,7 @@ impl Studio {
                     moving = Some((i, index, a.drag_stopped_by(PointerButton::Primary)));
                 }
             }
-            if a.on_hover_text(format!("{title}\nПКМ — действия"))
-                .clicked()
-            {
+            if a.hint(format!("{title}\nПКМ — действия")).clicked() {
                 self.choose_card(card.sight.clone(), title);
                 return;
             }

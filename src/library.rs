@@ -5,7 +5,7 @@ use std::{
     path::PathBuf,
 };
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, PartialEq)]
 pub struct Card {
     #[serde(flatten)]
     pub sight: Sight,
@@ -15,6 +15,13 @@ pub struct Card {
     pub favorite: bool,
     #[serde(default)]
     number: usize,
+}
+fn clean_name(name: &str) -> String {
+    name.replace(char::is_control, " ")
+        .trim()
+        .chars()
+        .take(24)
+        .collect()
 }
 impl Card {
     pub fn label(&self) -> String {
@@ -46,10 +53,10 @@ impl Library {
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         for card in &mut items {
             card.sight.expand_grid();
-            if !card.sight.valid()
-                || card.name.chars().count() > 24
-                || card.name.chars().any(char::is_control)
-            {
+            if card.name.chars().any(char::is_control) {
+                card.name = clean_name(&card.name);
+            }
+            if !card.sight.valid() || card.name.chars().count() > 24 {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid sight"));
             }
         }
@@ -94,10 +101,13 @@ impl Library {
                 card.number = number;
             }
         }
+        let primary_exists = path.exists();
         Self {
             path,
             dirty: recovered
-                || (!blocked && !items.is_empty() && Self::read_cards(&backup).is_err()),
+                || (!blocked
+                    && primary_exists
+                    && Self::read_cards(&backup).as_ref().ok() != Some(&items)),
             items,
             recovered,
             blocked,
@@ -158,7 +168,7 @@ impl Library {
         }
     }
     pub fn rename(&mut self, index: usize, name: &str) {
-        self.items[index].name = name.trim().chars().take(24).collect();
+        self.items[index].name = clean_name(name);
         self.dirty = true;
     }
     pub fn duplicate(&mut self, mut sight: Sight, name: &str) -> usize {
@@ -170,7 +180,7 @@ impl Library {
         while sight.copy_id == 0 || self.find(&sight).is_some() {
             sight.copy_id = sight.copy_id.wrapping_add(1);
         }
-        let name = format!("Копия {}", name.chars().take(18).collect::<String>());
+        let name = clean_name(&format!("Копия {name}"));
         self.items.insert(
             index,
             Card {
@@ -192,8 +202,23 @@ impl Library {
         self.dirty = true;
         self.items.remove(index).sight
     }
+    pub fn protected(&self, path: &std::path::Path) -> bool {
+        let actual = fs::canonicalize(path).ok();
+        [
+            &self.path,
+            &self.path.with_extension("backup.json"),
+            &self.path.with_file_name("session.json"),
+        ]
+        .into_iter()
+        .any(|file| {
+            path == file
+                || actual
+                    .as_ref()
+                    .is_some_and(|p| fs::canonicalize(file).as_ref().ok() == Some(p))
+        })
+    }
     pub fn export(&self, path: &std::path::Path) -> io::Result<()> {
-        if path == self.path || path == self.path.with_extension("backup.json") || self.blocked {
+        if self.blocked || self.protected(path) {
             return Err(io::Error::other("protected library"));
         }
         crate::files::atomic_json(path, &self.items)
@@ -352,4 +377,51 @@ mod tests {
         assert_eq!(lib.items.len(), 9);
         assert!(lib.items[8].sight.pixels[2 * crate::model::GRID + 2]);
     }
+}
+
+#[cfg(test)]
+mod release_checks {
+    use super::*;
+    #[test]
+    fn renamed_sight_remains_readable() {
+        let path = PathBuf::from(format!(
+            "target/test-profiles/rename-{}.json",
+            std::process::id()
+        ));
+        let mut lib = Library::load(path.clone());
+        lib.duplicate(Sight::default(), "A");
+        lib.rename(0, "Мой\tприцел");
+        lib.flush().unwrap();
+        let reopened = Library::load(path);
+        assert!(!reopened.blocked);
+        assert_eq!(reopened.items.len(), 1);
+        assert_eq!(reopened.items[0].name, "Мой прицел");
+        let mut legacy = reopened;
+        legacy.items[0].name = "Мой\tприцел".into();
+        crate::files::atomic_json(&legacy.path, &legacy.items).unwrap();
+        let fixed = Library::load(legacy.path);
+        assert!(!fixed.blocked && !fixed.recovered);
+        assert_eq!(fixed.items[0].name, "Мой прицел");
+    }
+}
+
+#[test]
+fn stale_backup_after_deletion_is_repaired() {
+    let dir = PathBuf::from(format!(
+        "target/test-profiles/backup-repair-{}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("library.json");
+    let mut lib = Library::load(path.clone());
+    lib.duplicate(Sight::default(), "X");
+    lib.flush().unwrap();
+    fs::write(&path, "[]").unwrap();
+    let mut reopened = Library::load(path.clone());
+    reopened.flush().unwrap();
+    assert!(reopened.export(&dir.join("session.json")).is_err());
+    assert!(reopened.export(&dir.join("LIBRARY.JSON")).is_err());
+    fs::write(&path, "bad").unwrap();
+    let recovered = Library::load(path);
+    assert!(recovered.recovered && recovered.items.is_empty());
 }

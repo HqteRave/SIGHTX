@@ -90,7 +90,16 @@ impl Palette {
 impl Studio {
     pub(super) fn palette_view(&mut self, u: &mut Ui) {
         let mut p = self.palette.take().unwrap();
-        label(u, 17., 332., "02 / ПАЛИТРА");
+        label(
+            u,
+            17.,
+            332.,
+            if self.fx.edge_color {
+                "02 / ОБВОДКА"
+            } else {
+                "02 / ПАЛИТРА"
+            },
+        );
         text(u, 453., 332., "СВОЙ ЦВЕТ", 8., 156, Align2::RIGHT_CENTER);
         let square = r(18., 353., 256., 180.);
         let strip = r(286., 353., 17., 180.);
@@ -164,7 +173,12 @@ impl Studio {
             text(u, 453., y, &val.to_string(), 8., 220, Align2::RIGHT_CENTER);
         }
         panel(u, r(319., 488., 134., 46.), 9, 66);
-        let [a, b, c, _] = self.c.rgb().0;
+        let [a, b, c, _] = if self.fx.edge_color {
+            let [_, r, g, b, _] = self.c.edge;
+            [r, g, b, 255]
+        } else {
+            self.c.rgb().0
+        };
         u.painter()
             .rect_filled(r(321., 490., 64., 42.), 0., Color32::from_rgb(a, b, c));
         u.painter().rect_filled(
@@ -177,10 +191,18 @@ impl Studio {
         }
         if changed && valid.is_some() {
             let mut preview = self.c.sight.clone();
-            preview.color = format!("#{red:02x}{green:02x}{blue:02x}");
-            preview.tint = matches!(preview.preset.as_str(), "png" | "matrix");
+            if self.fx.edge_color {
+                preview.edge[1..4].copy_from_slice(&[red, green, blue]);
+                preview.outline = true;
+            } else {
+                preview.color = format!("#{red:02x}{green:02x}{blue:02x}");
+                preview.tint = matches!(preview.preset.as_str(), "png" | "matrix");
+            }
             self.preview.set(
-                ColorImage::from_rgba_unmultiplied([101, 101], preview.render().as_raw()),
+                ColorImage::from_rgba_unmultiplied(
+                    crate::model::TEXTURE_SIZE,
+                    preview.render().as_raw(),
+                ),
                 TextureOptions::NEAREST,
             );
             self.ctx.request_repaint();
@@ -190,11 +212,18 @@ impl Studio {
         let apply = button(u, r(240., 570., 213., 35.), "ПРИМЕНИТЬ", valid.is_some())
             || u.input(|i| i.key_pressed(Key::Enter));
         if cancel {
+            self.fx.edge_color = false;
             self.refresh_preview();
         } else if apply && valid.is_some() {
             let active = self.c.recent.iter().position(|s| *s == self.c.sight);
-            self.c.color = format!("#{red:02x}{green:02x}{blue:02x}");
-            self.c.tint = matches!(self.c.preset.as_str(), "png" | "matrix");
+            if self.fx.edge_color {
+                self.fx.edge_color = false;
+                self.c.outline = true;
+                self.c.edge[1..4].copy_from_slice(&[red, green, blue]);
+            } else {
+                self.c.color = format!("#{red:02x}{green:02x}{blue:02x}");
+                self.c.tint = matches!(self.c.preset.as_str(), "png" | "matrix");
+            }
             if let Some(i) = active {
                 self.c.recent.remove(i);
                 self.activate()

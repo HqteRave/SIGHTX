@@ -124,6 +124,22 @@ pub fn png(bytes: Vec<u8>) -> Result<Sight> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::MID;
+    #[test]
+    fn retired_switch_does_not_change_animation_preference() {
+        let dir = std::path::PathBuf::from("target/test-profiles/retired-switch");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.json");
+        for off in [false, true] {
+            let mut config = serde_json::to_value(Config::default()).unwrap();
+            config["economy"] = true.into();
+            config["no_animations"] = off.into();
+            fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+            let c = read(&path).unwrap();
+            assert_eq!(c.no_animations, off);
+            assert!(serde_json::to_value(c).unwrap().get("economy").is_none());
+        }
+    }
     #[test]
     fn migrate_economy_profile() {
         let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-profiles");
@@ -173,8 +189,8 @@ mod tests {
                 let imported = png(out.into_inner()).unwrap();
                 assert_eq!(imported.size, 10);
                 assert_eq!(
-                    crate::model::ink_bounds(imported.render().as_raw(), 101),
-                    Some((45, 45, 10, 10))
+                    crate::model::ink_bounds(imported.render().as_raw(), crate::model::N),
+                    Some((MID - 5, MID - 5, 10, 10))
                 );
                 imported.bitmap
             };
@@ -189,8 +205,8 @@ mod tests {
                 s.size = n as i32;
                 assert!(s.valid());
                 assert_eq!(
-                    crate::model::ink_bounds(s.render().as_raw(), 101),
-                    Some((50 - n / 2, 50 - n / 2, n, n))
+                    crate::model::ink_bounds(s.render().as_raw(), crate::model::N),
+                    Some((MID - n / 2, MID - n / 2, n, n))
                 );
             }
         }
@@ -204,8 +220,8 @@ mod tests {
         let sight = png(out.into_inner()).unwrap();
         assert_eq!(sight.size, 40);
         assert_eq!(
-            crate::model::ink_bounds(sight.render().as_raw(), 101),
-            Some((30, 40, 40, 20))
+            crate::model::ink_bounds(sight.render().as_raw(), crate::model::N),
+            Some((MID - 20, MID - 10, 40, 20))
         );
         let data = sight.bitmap;
         assert_eq!(data[3], 0);

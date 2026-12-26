@@ -8,8 +8,11 @@ mod hotkey;
 mod instance;
 mod library;
 mod model;
+mod motion;
 mod overlay;
 mod paint;
+mod picker;
+mod share;
 mod startup;
 mod tray;
 mod ui;
@@ -29,18 +32,20 @@ struct Studio {
     height: f32,
     status: &'static str,
     dirty: bool,
+    preserve_session: bool,
     autostart: bool,
     listening: Option<usize>,
     save_at: Option<std::time::Instant>,
     draft: editor::Sketches,
     board_tex: Option<TextureHandle>,
     show_center: bool,
-    scene: Option<(usize, TextureHandle)>,
+    scene: Option<TextureId>,
     updates: updates::Updates,
     palette: Option<ui::Palette>,
     preview: TextureHandle,
     light: TextureHandle,
-    logo: TextureHandle,
+    logo: motion::Motion,
+    fx: ui::Effects,
     icons: Vec<TextureHandle>,
     library: library::Library,
     library_page: usize,
@@ -48,10 +53,11 @@ struct Studio {
     catalog: Vec<TextureHandle>,
     standards: Vec<TextureHandle>,
     pending: Option<Receiver<Option<model::Sight>>>,
+    fonts_parked: bool,
     smoke: usize,
 }
 impl Studio {
-    fn new(ctx: Context, path: PathBuf, smoke: bool) -> Self {
+    fn editor_fonts() -> FontDefinitions {
         let mut fonts = FontDefinitions::default();
         let pixel = FontFamily::Name("pixel".into());
         fonts.font_data.insert(
@@ -66,7 +72,13 @@ impl Studio {
                 .or_default()
                 .insert(0, "pixel".into());
         }
-        ctx.set_fonts(fonts);
+        fonts
+    }
+    fn new(ctx: Context, path: PathBuf, smoke: bool) -> Self {
+        let pixel = FontFamily::Name("pixel".into());
+        // Populate the atlas only with glyphs actually used by this profile.
+        ctx.options_mut(|o| o.preload_font_glyphs = false);
+        ctx.set_fonts(Self::editor_fonts());
         ctx.style_mut(|style| {
             for (kind, font) in &mut style.text_styles {
                 *font = FontId::new(
@@ -87,8 +99,10 @@ impl Studio {
         }
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut status = "ГОТОВО";
-        let c = if path.exists() {
+        let mut preserve_session = false;
+        let c = if path.try_exists().unwrap_or(true) {
             files::read(&path).unwrap_or_else(|_| {
+                preserve_session = true;
                 status = "ОШИБКА ЧТЕНИЯ НАСТРОЕК";
                 Config::default()
             })
@@ -106,9 +120,7 @@ impl Studio {
         if !smoke && library.flush().is_err() {
             status = "ОШИБКА БИБЛИОТЕКИ"
         }
-        let standards = (0..6)
-            .map(|i| ui::thumbnail(&ctx, &model::Sight::standard(i), i))
-            .collect();
+        let standards = Vec::new();
         let autostart = startup::enabled(!smoke).unwrap_or_else(|_| {
             status = "ОШИБКА АВТОЗАПУСКА";
             false
@@ -130,7 +142,8 @@ impl Studio {
             }),
             board_tex: None,
             show_center: true,
-            logo: ui::header_logo(&ctx),
+            logo: motion::Motion::default(),
+            fx: Default::default(),
             light: ui::status_light(&ctx),
             palette: None,
             preview: ui::texture(&ctx, &c),
@@ -141,6 +154,7 @@ impl Studio {
             height: 0.,
             status,
             dirty: false,
+            preserve_session,
             autostart,
             listening: None,
 
@@ -151,6 +165,7 @@ impl Studio {
             catalog: Vec::new(),
             standards,
             pending: None,
+            fonts_parked: false,
             smoke: smoke as usize,
         }
     }
@@ -162,8 +177,12 @@ impl Studio {
     }
     fn refresh_preview(&mut self) {
         self.palette = None;
+        self.fx.edge_color = false;
         self.preview.set(
-            ColorImage::from_rgba_unmultiplied([101, 101], self.c.render().as_raw()),
+            ColorImage::from_rgba_unmultiplied(
+                crate::model::TEXTURE_SIZE,
+                self.c.render().as_raw(),
+            ),
             TextureOptions::NEAREST,
         );
     }
@@ -186,7 +205,23 @@ impl Studio {
         if self.page != 4 {
             self.library.remember(&self.c.sight);
         }
-        if files::save(&self.path, &self.c).is_ok() && self.library.flush().is_ok() {
+        // Preserve the original profile before replacing unreadable settings.
+        if self.preserve_session {
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            if fs::copy(
+                &self.path,
+                self.path.with_extension(format!("corrupt-{stamp}.json")),
+            )
+            .is_ok()
+            {
+                self.preserve_session = false;
+            }
+        }
+        let settings_ok = !self.preserve_session && files::save(&self.path, &self.c).is_ok();
+        if self.library.flush().is_ok() && settings_ok {
             self.dirty = false
         } else {
             self.status = "ОШИБКА ЗАПИСИ"
@@ -240,6 +275,11 @@ impl Studio {
             .enumerate()
             .map(|(i, &index)| ui::thumbnail(&self.ctx, &self.library.items[index].sight, i))
             .collect();
+        if self.standards.is_empty() {
+            self.standards = (0..6)
+                .map(|i| ui::thumbnail(&self.ctx, &model::Sight::standard(i), i))
+                .collect();
+        }
         self.page = 4;
         self.ctx.request_repaint();
     }
@@ -257,6 +297,7 @@ impl Studio {
         self.library.remember(&self.c.sight);
         self.activate();
         self.status = "ПРИЦЕЛ ПРИМЕНЁН";
+
         self.page = 0;
     }
     fn edit_sight(&mut self, sight: model::Sight) {
@@ -376,6 +417,7 @@ impl Studio {
         }
         // Drain worker messages and save timers even when the editor is hidden.
         if !visible && self.smoke == 0 {
+            self.logo = motion::Motion::default();
             self.scene = None;
             self.board_tex = None;
             return;
@@ -477,6 +519,12 @@ fn local_storage() -> Option<PathBuf> {
     (result == 0 && len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(picker::FLAG)) {
+        if picker::run().is_err() {
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(updates::QUERY)) {
         updates::run_query();
         return;

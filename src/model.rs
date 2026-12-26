@@ -1,6 +1,9 @@
 use image::{Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
-pub const N: u32 = 101;
+// Two 30px arms, 18px gap on either side, 4px outline and the center.
+pub const N: u32 = 2 * (30 + 18 + 4) + 1;
+pub const MID: u32 = N / 2;
+pub const TEXTURE_SIZE: [usize; 2] = [N as usize; 2];
 pub const GRID: usize = 20;
 // Ignore transparent canvas margins, including those in previously saved PNGs.
 pub fn ink_bounds(bytes: &[u8], width: u32) -> Option<(u32, u32, u32, u32)> {
@@ -37,6 +40,8 @@ pub struct Config {
     pub accent: usize,
     #[serde(default)]
     pub background: usize,
+    #[serde(default)]
+    pub no_animations: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Sight {
@@ -51,9 +56,14 @@ pub struct Sight {
     #[serde(default)]
     pub tint: bool,
     pub outline: bool,
+    #[serde(default = "default_edge")]
+    pub edge: [u8; 5],
     pub dot: bool,
     pub pixels: Vec<bool>,
     pub bitmap: std::sync::Arc<[u8]>,
+}
+fn default_edge() -> [u8; 5] {
+    [1, 0, 0, 0, 100]
 }
 impl Default for Sight {
     fn default() -> Self {
@@ -67,6 +77,7 @@ impl Default for Sight {
             color: "#ffffff".into(),
             tint: false,
             outline: true,
+            edge: default_edge(),
             dot: true,
             pixels: vec![false; 289],
             bitmap: Default::default(),
@@ -103,6 +114,7 @@ impl Default for Config {
             close_to_tray: false,
             accent: 0,
             background: 0,
+            no_animations: false,
         }
     }
 }
@@ -239,11 +251,13 @@ impl Sight {
             && (1..=8).contains(&self.thick)
             && (0..=18).contains(&self.gap)
             && (10..=100).contains(&self.alpha)
+            && (1..=4).contains(&self.edge[0])
+            && self.edge[4] <= 100
             && self.color.len() == 7
             && self.color.starts_with('#')
             && self.color.bytes().skip(1).all(|b| b.is_ascii_hexdigit())
             && (self.pixels.len() == 289
-                || (self.preset == "custom" && self.pixels.len() == GRID * GRID))
+                || (self.preset == "custom" && matches!(self.pixels.len(), 400 | 1024 | 4096)))
             && match self.preset.as_str() {
                 "png" => self.bitmap.len() == 96 * 96 * 4,
                 "matrix" => {
@@ -291,8 +305,8 @@ impl Sight {
             };
             if covered(0) {
                 color
-            } else if self.outline && covered(1) {
-                Rgba([0, 0, 0, 255])
+            } else if self.outline && covered(self.edge[0] as i32) {
+                self.edge_color(255)
             } else {
                 Rgba([0; 4])
             }
@@ -354,32 +368,56 @@ impl Sight {
         let t = self.thick;
         let g = self.gap;
         let s = self.size;
+        if matches!(self.preset.as_str(), "custom" | "matrix") {
+            let matrix = self.preset == "matrix";
+            let (w, n) = if matrix {
+                let n = (self.bitmap.len() / 4).isqrt() as u32;
+                (((n * s as u32 + 8) / 17).clamp(1, 97), n)
+            } else {
+                let n = self.pixels.len().isqrt() as u32;
+                (
+                    if n > 20 {
+                        (n * s as u32 / 17).clamp(1, 96)
+                    } else {
+                        n * ((s as u32 + 5) / 11).max(1)
+                    },
+                    n,
+                )
+            };
+            let mut out = RgbaImage::new(N, N);
+            let origin = MID - w / 2;
+            // Project all ink when shrinking. In a collision keep the strongest pixel.
+            let map = |i| {
+                if w < n {
+                    (i, origin + (2 * i + 1) * w / (2 * n))
+                } else {
+                    (i * n / w, origin + i)
+                }
+            };
+            for y in 0..w.max(n) {
+                let (sy, dy) = map(y);
+                for x in 0..w.max(n) {
+                    let (sx, dx) = map(x);
+                    let i = (sy * n + sx) as usize;
+                    let pixel = if matrix {
+                        Rgba(self.bitmap[i * 4..i * 4 + 4].try_into().unwrap())
+                    } else if self.pixels[i] {
+                        color
+                    } else {
+                        continue;
+                    };
+                    if pixel[3] > out[(dx, dy)][3] {
+                        out[(dx, dy)] = pixel;
+                    }
+                }
+            }
+            return out;
+        }
         let im = RgbaImage::from_fn(N, N, |x, y| {
-            let (x, y) = (x as i32 - 50, y as i32 - 50);
+            let (x, y) = (x as i32 - MID as i32, y as i32 - MID as i32);
             let line = |v: i32| (-t / 2..(t + 1) / 2).contains(&v);
             let center = line(x) && line(y);
             let hit = match self.preset.as_str() {
-                "custom" | "matrix" => {
-                    let (w, n) = if self.preset == "matrix" {
-                        let n = (self.bitmap.len() / 4).isqrt() as i32;
-                        (((n * s + 8) / 17).clamp(1, 97), n)
-                    } else {
-                        let n = self.pixels.len().isqrt() as i32;
-                        (n * ((s + 5) / 11).max(1), n)
-                    };
-                    let (a, b) = (x + w / 2, y + w / 2);
-                    if a < 0 || b < 0 || a >= w || b >= w {
-                        return Rgba([0; 4]);
-                    }
-                    let idx = ((b * n / w) * n + a * n / w) as usize;
-                    if self.preset != "custom" {
-                        if self.bitmap[idx * 4 + 3] == 0 {
-                            return Rgba([0; 4]);
-                        }
-                        return Rgba(self.bitmap[idx * 4..idx * 4 + 4].try_into().unwrap());
-                    }
-                    self.pixels[idx]
-                }
                 "dot" => center,
                 _ => {
                     let arm = |v: i32| (g + 1..=g + s).contains(&v.abs()) || g == 0 && v == 0;
@@ -394,17 +432,31 @@ impl Sight {
         });
         im
     }
+    fn edge_color(&self, a: u8) -> Rgba<u8> {
+        let [_, r, g, b, opacity] = self.edge;
+        Rgba([r, g, b, ((a as u16 * opacity as u16 + 50) / 100) as u8])
+    }
     pub fn render(&self) -> RgbaImage {
         let mut im = self.mask();
-        if self.needs_pixel_outline() {
-            let mask = im.clone();
-            for (x, y, p) in im.enumerate_pixels_mut() {
-                if p[3] == 0 && x > 0 && y > 0 && x < N - 1 && y < N - 1 {
-                    p[3] = (y - 1..=y + 1)
-                        .flat_map(|j| (x - 1..=x + 1).map(move |i| (i, j)))
-                        .map(|(i, j)| mask.get_pixel(i, j)[3])
-                        .max()
-                        .unwrap();
+        if self.needs_pixel_outline() && self.edge[4] > 0 {
+            let radius = self.edge[0] as u32;
+            // Only consider occupied pixels. The source alpha fits on the stack.
+            let mut mask = [0u8; (N * N) as usize];
+            for (i, p) in im.pixels().enumerate() {
+                mask[i] = p[3];
+            }
+            for (i, &a) in mask.iter().enumerate() {
+                if a == 0 {
+                    continue;
+                }
+                let (x, y) = (i as u32 % N, i as u32 / N);
+                let edge = self.edge_color(a);
+                for j in y.saturating_sub(radius)..=(y + radius).min(N - 1) {
+                    for k in x.saturating_sub(radius)..=(x + radius).min(N - 1) {
+                        if mask[(j * N + k) as usize] == 0 && im[(k, j)][3] < edge[3] {
+                            im[(k, j)] = edge;
+                        }
+                    }
                 }
             }
         }
@@ -426,14 +478,14 @@ mod tests {
         let im = s.render();
         let white = Rgba([255; 4]);
         let black = Rgba([0, 0, 0, 255]);
-        for x in 45..=55 {
-            assert_eq!(im[(x, 19)], black);
-            assert_eq!(im[(x, 20)], white);
-            assert_eq!(im[(x, 21)], white);
-            assert_eq!(im[(x, 22)], black);
+        for x in MID - 5..=MID + 5 {
+            assert_eq!(im[(x, MID - 31)], black);
+            assert_eq!(im[(x, MID - 30)], white);
+            assert_eq!(im[(x, MID - 29)], white);
+            assert_eq!(im[(x, MID - 28)], black);
         }
-        for x in [44, 56] {
-            assert_ne!(im[(x, 20)], white);
+        for x in [MID - 6, MID + 6] {
+            assert_ne!(im[(x, MID - 30)], white);
         }
     }
     #[test]
@@ -444,16 +496,16 @@ mod tests {
                 s.size = radius;
                 s.thick = thickness;
                 let im = s.render();
-                for x in 0..=50 {
-                    for y in 0..=50 {
+                for x in 0..=MID {
+                    for y in 0..=MID {
                         let p = im[(x, y)];
-                        assert_eq!(p, im[(100 - x, y)]);
-                        assert_eq!(p, im[(x, 100 - y)]);
+                        assert_eq!(p, im[(N - 1 - x, y)]);
+                        assert_eq!(p, im[(x, N - 1 - y)]);
                         assert_eq!(p, im[(y, x)]);
                         assert!(p[3] == 0 || p[3] == 255);
                     }
                 }
-                let width = (0..50).filter(|&x| im[(x, 50)][0] == 255).count();
+                let width = (0..MID).filter(|&x| im[(x, MID)][0] == 255).count();
                 assert_eq!(width, thickness.min(radius) as usize);
             }
         }
@@ -503,7 +555,10 @@ mod tests {
             let draft = crate::editor::Draft::open(s.clone());
             assert_eq!(draft.image.dimensions(), (20, 20));
             assert_eq!(ink_bounds(draft.image.as_raw(), 20), Some((5, 5, 10, 10)));
-            assert_eq!(ink_bounds(s.mask().as_raw(), N), Some((40, 40, 20, 20)));
+            assert_eq!(
+                ink_bounds(s.mask().as_raw(), N),
+                Some((MID - 10, MID - 10, 20, 20))
+            );
             assert_eq!(s.pixels.iter().filter(|p| **p).count(), 36);
             assert_eq!(draft.result(&s), Some(s));
         }
@@ -516,7 +571,7 @@ mod tests {
         c.size = 8;
         c.alpha = 50;
         let im = c.render();
-        assert_eq!(im.get_pixel(50, 50).0, [255, 255, 255, 128]);
+        assert_eq!(im.get_pixel(MID, MID).0, [255, 255, 255, 128]);
         assert_eq!(im.pixels().filter(|p| p[3] > 0).count(), 9)
     }
     #[test]
@@ -541,5 +596,42 @@ mod tests {
         c.keys[1] = 2;
         c.pixels.clear();
         assert!(!c.valid())
+    }
+}
+
+#[cfg(test)]
+mod release_checks {
+    use super::*;
+    #[test]
+    fn shrinking_keeps_thin_strokes() {
+        for n in [32usize, 64, 97] {
+            let mut s = Sight {
+                size: 2,
+                outline: false,
+                ..Default::default()
+            };
+            if n == 97 {
+                s.preset = "matrix".into();
+                let mut data = vec![0; n * n * 4];
+                data[n * n * 4 - 4..].copy_from_slice(&[42, 63, 123, 255]);
+                s.bitmap = data.into();
+            } else {
+                s.preset = "custom".into();
+                s.pixels = vec![false; n * n];
+                s.pixels[n * n - 1] = true;
+            }
+            assert!(s.valid());
+            assert_eq!(s.render().pixels().filter(|p| p[3] != 0).count(), 1, "{n}");
+        }
+    }
+    #[test]
+    fn widest_outline_is_not_clipped() {
+        let mut s = Sight::standard(0);
+        s.size = 30;
+        s.gap = 18;
+        s.edge = [4, 22, 33, 44, 100];
+        s.outline = true;
+        let img = s.render();
+        assert_eq!(ink_bounds(img.as_raw(), img.width()).unwrap().2, 105);
     }
 }

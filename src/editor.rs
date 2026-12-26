@@ -62,13 +62,20 @@ pub struct Draft {
     pub source: Option<Sight>,
     pub image: RgbaImage,
     pub symmetry: [bool; 2],
+    pub zoom: f32,
+    pub offset: egui::Vec2,
     undo: Vec<RgbaImage>,
     stroke: Option<(PointerButton, i32, i32)>,
 }
 impl Draft {
     pub fn blank() -> Self {
+        Self::sized(GRID as u32)
+    }
+    pub fn sized(n: u32) -> Self {
         Self {
-            image: RgbaImage::new(GRID as u32, GRID as u32),
+            zoom: 1.,
+            offset: egui::Vec2::ZERO,
+            image: RgbaImage::new(n, n),
             source: None,
             symmetry: [false; 2],
             undo: vec![],
@@ -76,9 +83,10 @@ impl Draft {
         }
     }
     fn pixels(s: &Sight) -> RgbaImage {
+        let n = s.pixels.len().isqrt();
         match s.preset.as_str() {
-            "custom" => RgbaImage::from_fn(GRID as u32, GRID as u32, |x, y| {
-                if s.pixels[GRID * y as usize + x as usize] {
+            "custom" => RgbaImage::from_fn(n as u32, n as u32, |x, y| {
+                if s.pixels[n * y as usize + x as usize] {
                     s.rgb()
                 } else {
                     Rgba([0; 4])
@@ -166,7 +174,9 @@ impl Draft {
             pixels: self.image.pixels().map(|p| p[3] > 0).collect(),
             preset: "custom".into(),
             dot: false,
-            size: if base.preset == "custom" {
+            size: if self.source.is_none() && self.image.width() > 20 {
+                17
+            } else if base.preset == "custom" {
                 base.size
             } else {
                 28
@@ -174,11 +184,12 @@ impl Draft {
             color: base.color.clone(),
             alpha: base.alpha,
             outline: base.outline,
+            edge: base.edge,
             ..Default::default()
         })
     }
     fn snapshot(&mut self) {
-        let limit = (512 * 1024 / self.image.as_raw().len()).clamp(1, 100);
+        let limit = (128 * 1024 / self.image.as_raw().len()).clamp(1, 100);
         if self.undo.len() >= limit {
             self.undo.remove(0);
         }

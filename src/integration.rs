@@ -1,4 +1,5 @@
 use super::*;
+use crate::model::MID;
 fn frame(app: &mut Studio, events: Vec<Event>) {
     let ctx = app.ctx.clone();
     let input = RawInput {
@@ -40,7 +41,7 @@ fn tray_setting_roundtrip_and_legacy_default() {
     app.page = 3;
     frame(&mut app, vec![]);
     for expected in [true, false] {
-        tap(&mut app, 437., 430.);
+        tap(&mut app, 437., 398.);
         assert_eq!(app.c.close_to_tray, expected);
         assert_eq!(app.autostart, startup);
         assert!(app.dirty);
@@ -98,7 +99,7 @@ fn preview_theme_and_mirror_controls() {
     assert_eq!(app.c.background, 5);
     app.page = 3;
     frame(&mut app, vec![]);
-    tap(&mut app, 294., 472.);
+    tap(&mut app, 294., 475.);
     assert_eq!(app.c.accent, 1);
     assert_eq!(app.c.sight, sight);
     app.save();
@@ -526,13 +527,13 @@ fn png_native_size_and_slider() {
         for i in 0..w {
             let pixel = source[(x + i, y + j)];
             if pixel[3] > 0 {
-                assert_eq!(rendered[(50 - w / 2 + i, 50 - h / 2 + j)], pixel);
+                assert_eq!(rendered[(MID - w / 2 + i, MID - h / 2 + j)], pixel);
             }
         }
     }
     assert_eq!(
-        crate::model::ink_bounds(rendered.as_raw(), 101),
-        Some((50 - w / 2, 50 - h / 2, w, h))
+        crate::model::ink_bounds(rendered.as_raw(), crate::model::N),
+        Some((MID - w / 2, MID - h / 2, w, h))
     );
     probe(&app);
     frame(&mut app, vec![]);
@@ -684,7 +685,335 @@ fn tiny_png_and_original_color() {
     tap(&mut app, 405., 329.);
     assert_eq!(app.c.size, 2);
     tap(&mut app, 81., 470.);
-    assert_eq!(app.c.mask()[(50, 50)].0, [255, 69, 69, 200]);
+    assert_eq!(app.c.mask()[(MID, MID)].0, [255, 69, 69, 200]);
     tap(&mut app, 245., 470.);
-    assert_eq!(app.c.mask()[(50, 50)].0, [20, 50, 100, 200]);
+    assert_eq!(app.c.mask()[(MID, MID)].0, [20, 50, 100, 200]);
+}
+
+#[test]
+fn editor_outline_zoom_and_animation_switch() {
+    let dir = PathBuf::from("target/test-profiles/lab-ui");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    files::save(&path, &crate::model::Config::default()).unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    frame(&mut app, vec![]);
+    tap(&mut app, 365., 524.);
+    assert!(app.fx.edge);
+    tap(&mut app, 97., 493.);
+    assert_eq!(app.c.edge, [1, 54, 231, 255, 100]);
+    tap(&mut app, 351., 491.);
+    assert!(app.fx.edge_color && app.palette.is_some());
+    tap(&mut app, 86., 586.);
+    assert!(app.fx.edge && app.palette.is_none());
+    tap(&mut app, 323., 585.);
+    assert!(!app.fx.edge);
+    app.page = 1;
+    frame(&mut app, vec![]);
+    for (x, n) in [(558., 64), (520., 32), (484., 20)] {
+        tap(&mut app, x, 491.);
+        assert_eq!(app.draft.image.width(), n);
+        let pos = pos2(238., 380.);
+        frame(&mut app, vec![Event::PointerMoved(pos)]);
+        frame(
+            &mut app,
+            vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0., 50.),
+                modifiers: Modifiers::NONE,
+            }],
+        );
+        assert!(app.draft.zoom > 1.);
+        tap(&mut app, 239., 381.);
+        assert_ne!(app.draft.image[(n / 2, n / 2)][3], 0);
+        tap(&mut app, 510., 618.);
+        assert_eq!(app.draft.zoom, 1.);
+    }
+    app.page = 3;
+    frame(&mut app, vec![]);
+    app.smoke = 0;
+    tap(&mut app, 438., 366.);
+    frame(&mut app, vec![]);
+    assert!(app.c.no_animations);
+    assert_eq!(app.ctx.style().animation_time, 0.);
+    assert!(!app.ctx.style().visuals.text_cursor.blink);
+    app.save();
+    assert!(files::read(&path).unwrap().no_animations);
+    tap(&mut app, 438., 366.);
+    frame(&mut app, vec![]);
+    assert!(!app.c.no_animations && app.ctx.style().animation_time > 0.);
+}
+#[test]
+fn lab_edge_color_and_alpha() {
+    for i in [0, 2] {
+        let mut s = Sight::standard(i);
+        s.edge = [3, 140, 90, 10, 50];
+        s.alpha = 80;
+        let im = s.render();
+        let end = if i == 2 { s.size } else { s.size + s.gap };
+        assert_eq!(im[(MID + end as u32 + 3, MID)].0, [140, 90, 10, 102]);
+        assert_eq!(im[(MID + end as u32 + 4, MID)][3], 0);
+        s.edge[0] = 0;
+        assert!(!s.valid());
+    }
+}
+
+#[test]
+fn release_showcase() {
+    let dir = PathBuf::from("target/test-profiles/showcase");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    let mut c = crate::model::Config::default();
+    c.accent = 1;
+    c.background = 5;
+    c.size = 24;
+    c.edge = [2, 18, 30, 62, 85];
+    files::save(&path, &c).unwrap();
+    let ctx = Context::default();
+    let mut app = Studio::new(ctx.clone(), path, true);
+    app.smoke = 0;
+    let mut canvas = crate::paint::Canvas::default();
+    let mut draw = |t, events: Vec<Event>, file: &str| {
+        let (w, h) = match app.page {
+            1 => (594, 698),
+            4 => (470, 630),
+            _ => (470, 705),
+        };
+        let out = ctx.run(
+            RawInput {
+                time: Some(t),
+                screen_rect: Some(r(0., 0., w as f32, h as f32)),
+                events,
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.draw(ui));
+            },
+        );
+        canvas.render(
+            &ctx.tessellate(out.shapes, 1.),
+            out.textures_delta,
+            1.,
+            w,
+            h,
+        );
+        if !file.is_empty() {
+            let img = canvas.snapshot();
+            let pixels: Vec<u8> = img.pixels.iter().flat_map(|p| p.to_array()).collect();
+            image::save_buffer(
+                dir.join(file),
+                &pixels,
+                w as u32,
+                h as u32,
+                image::ColorType::Rgba8,
+            )
+            .unwrap();
+        }
+        app.page
+    };
+    let click = |x, y| {
+        let pos = pos2(x, y);
+        let mouse = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), mouse(true), mouse(false)]
+    };
+    draw(0., vec![], "");
+    draw(0.44, vec![], "intro.png");
+    draw(0.55, vec![], "");
+    draw(0.7, click(370., 524.), "");
+    draw(0.98, vec![], "edge.png");
+    draw(1.1, click(302., 582.), "");
+    draw(1.3, vec![], "");
+    assert_eq!(draw(1.45, click(410., 648.), ""), 4);
+    draw(1.5, vec![], "");
+    draw(1.6, vec![Event::PointerMoved(pos2(193., 190.))], "");
+    draw(1.78, vec![], "target.png");
+    assert_eq!(draw(1.82, click(193., 190.), ""), 0);
+    draw(1.95, vec![], "applied.png");
+    assert_eq!(draw(2.24, click(177., 96.), ""), 1);
+    draw(2.32, vec![], "underline.png");
+    draw(2.6, click(557., 490.), "");
+    draw(2.8, click(382., 141.), "");
+    draw(2.9, click(425., 141.), "");
+    let mut time = 3.;
+    for (x, y) in (0..7)
+        .map(|i| (i, 6 - i))
+        .chain((9..14).map(|i| (i, 0)))
+        .chain((9..14).map(|i| (0, i)))
+        .chain([(0, 0)])
+    {
+        let mut events = click(
+            237. + (x as f32 + 0.5) * 6.875,
+            379. + (y as f32 + 0.5) * 6.875,
+        );
+        let up = events.pop().unwrap();
+        draw(time, events, "");
+        draw(time + 0.01, vec![up], "");
+        time += 0.03;
+    }
+    draw(4., vec![Event::PointerMoved(pos2(237., 379.))], "");
+    for i in 0..3 {
+        draw(
+            4.1 + i as f64 * 0.1,
+            vec![Event::MouseWheel {
+                unit: MouseWheelUnit::Point,
+                delta: vec2(0., 50.),
+                modifiers: Modifiers::NONE,
+            }],
+            "",
+        );
+    }
+    draw(4.5, vec![Event::PointerGone], "");
+    draw(4.8, vec![], "large.png");
+    assert!(app.draft.zoom > 1.);
+    assert_eq!(app.draft.image.width(), 64);
+}
+
+#[test]
+fn tray_fonts_restore_on_first_frame() {
+    let path = PathBuf::from("target/test-profiles/restore-fonts/session.json");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let ctx = Context::default();
+    let mut app = Studio::new(ctx.clone(), path, true);
+    app.c.background = 5;
+    let mut canvas = crate::paint::Canvas::default();
+    let draw = |app: &mut Studio, canvas: &mut crate::paint::Canvas| {
+        let output = ctx.run(
+            RawInput {
+                max_texture_side: Some(1024),
+                screen_rect: Some(r(0., 0., 470., 705.)),
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default()
+                    .frame(Frame::NONE)
+                    .show(ctx, |ui| app.draw(ui));
+            },
+        );
+        canvas.render(
+            &ctx.tessellate(output.shapes, 1.),
+            output.textures_delta,
+            1.,
+            470,
+            705,
+        );
+        canvas.snapshot()
+    };
+    draw(&mut app, &mut canvas);
+    let before = draw(&mut app, &mut canvas);
+    for _ in 0..3 {
+        crate::desktop::suspend(&mut canvas, &mut app);
+        assert!(app.fonts_parked);
+        ctx.set_fonts(Studio::editor_fonts());
+        app.fonts_parked = false;
+        let restored = draw(&mut app, &mut canvas);
+        assert_eq!(restored.size, before.size);
+        assert!(
+            restored.pixels == before.pixels,
+            "first frame after tray restore changed"
+        );
+    }
+}
+
+#[test]
+fn intro_runs_once_and_respects_both_switches() {
+    for off in [false, true] {
+        let ctx = Context::default();
+        let mut app = Studio::new(
+            ctx.clone(),
+            PathBuf::from("target/test-profiles/intro-test/session.json"),
+            true,
+        );
+        app.smoke = 0;
+        app.c.no_animations = off;
+        let mut render = |time| {
+            let out = ctx.run(
+                RawInput {
+                    time: Some(time),
+                    screen_rect: Some(r(0., 0., 470., 705.)),
+                    ..Default::default()
+                },
+                |ctx| {
+                    CentralPanel::default()
+                        .frame(Frame::NONE)
+                        .show(ctx, |ui| app.draw(ui));
+                },
+            );
+            let start = app.fx.boot;
+            let pieces = out
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape,Shape::Mesh(m) if m.texture_id==TextureId::User(11)))
+                .count();
+            (start, pieces)
+        };
+        if off {
+            assert_eq!(render(0.), (None, 0));
+        } else {
+            let (start, parts) = render(0.);
+            assert!(start.unwrap() > 0.1 && parts >= 5);
+            assert!(render(0.55).0.is_some());
+        }
+        assert_eq!(render(0.85), (None, 0));
+        assert_eq!(render(2.0), (None, 0));
+    }
+}
+
+#[test]
+fn button_geometry_unchanged_while_held() {
+    let ctx = Context::default();
+    ctx.set_fonts(Studio::editor_fonts());
+    let pos = pos2(50., 30.);
+    for (time, pressed) in [(0., false), (0.2, true), (0.4, true)] {
+        let out = ctx.run(
+            RawInput {
+                time: Some(time),
+                events: vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    },
+                ],
+                ..Default::default()
+            },
+            |ctx| {
+                CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+                    button(ui, r(20., 20., 80., 30.), "TEST", false);
+                });
+            },
+        );
+        assert!(out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,Shape::Rect(g) if g.rect==r(20.,20.,80.,30.))));
+    }
+}
+
+#[test]
+fn damaged_settings_are_preserved_on_next_save() {
+    let dir = PathBuf::from(format!(
+        "target/test-profiles/session-repair-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    std::fs::write(&path, b"{broken").unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    app.c.close_to_tray = true;
+    app.save();
+    assert!(files::read(&path).unwrap().close_to_tray);
+    assert!(std::fs::read_dir(dir).unwrap().flatten().any(|e| e
+        .file_name()
+        .to_string_lossy()
+        .starts_with("session.corrupt-")
+        && std::fs::read(e.path()).unwrap() == b"{broken"));
 }

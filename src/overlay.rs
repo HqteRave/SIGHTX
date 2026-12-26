@@ -145,8 +145,8 @@ impl Overlay {
             }
             let (x, y) = margins(img);
             let dst = POINT {
-                x: d.x + d.w / 2 - 50 + x,
-                y: d.y + d.h / 2 - 50 + y,
+                x: d.x + d.w / 2 - (N / 2) as i32 + x,
+                y: d.y + d.h / 2 - (N / 2) as i32 + y,
             };
             let size = SIZE {
                 cx: N as i32 - 2 * x,
@@ -209,10 +209,10 @@ mod tests {
     #[test]
     fn preserves_asymmetric_and_translucent_pixels() {
         let mut img = image::RgbaImage::new(N, N);
-        assert_eq!(margins(&img), (50, 50));
-        img.put_pixel(55, 47, image::Rgba([255, 255, 255, 1]));
-        assert_eq!(margins(&img), (45, 47));
-        img.put_pixel(0, 100, image::Rgba([0, 0, 0, 255]));
+        assert_eq!(margins(&img), ((N / 2) as i32, (N / 2) as i32));
+        img.put_pixel(N / 2 + 5, N / 2 - 3, image::Rgba([255, 255, 255, 1]));
+        assert_eq!(margins(&img), ((N / 2 - 5) as i32, (N / 2 - 3) as i32));
+        img.put_pixel(0, N - 1, image::Rgba([0, 0, 0, 255]));
         assert_eq!(margins(&img), (0, 0));
     }
     #[test]
