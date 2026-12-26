@@ -58,13 +58,17 @@ fn preview_theme_and_mirror_controls() {
     let mut app = Studio::new(Context::default(), path.clone(), true);
     frame(&mut app, vec![]);
     let sight = app.c.sight.clone();
-    for i in 1..=5 {
+    for i in [1, 2, 5, 3, 4] {
         tap(&mut app, 440., 142.);
         assert_eq!(app.c.background, i);
         assert_eq!(app.scene.is_some(), i >= 3);
     }
     tap(&mut app, 440., 142.);
     assert_eq!(app.c.background, 0);
+    for i in [4, 3, 5, 2, 1, 0] {
+        tap(&mut app, 277., 142.);
+        assert_eq!(app.c.background, i);
+    }
     app.c.background = 6;
     frame(&mut app, vec![]);
     assert_eq!(app.c.background, 5);

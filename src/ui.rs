@@ -459,16 +459,21 @@ impl Studio {
         label(u, 17., 142., "01 / ПРЕДПРОСМОТР");
         let area = r(17., 157., 436., 154.);
         let names = ["СЕТКА", "СВЕТЛЫЙ", "ТЁМНЫЙ", "ПЕРЕХОД", "БАЗА", "ЗИМА 1"];
-        // The retired second winter scene now maps to the first.
-        let mut bg = self.c.background.min(names.len() - 1);
+        // Keep saved background IDs stable when changing the preview order.
+        let order = [0, 1, 2, 5, 3, 4];
+        let mut index = order
+            .iter()
+            .position(|&id| id == self.c.background)
+            .unwrap_or(3); // Retired winter scene falls back to Winter 1.
         let preview = click(u, area)
             .on_hover_text("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
         if button(u, r(265., 131., 27., 21.), "<", false) || preview.secondary_clicked() {
-            bg = (bg + names.len() - 1) % names.len();
+            index = (index + order.len() - 1) % order.len();
         }
         if button(u, r(426., 131., 27., 21.), ">", false) || preview.clicked() {
-            bg = (bg + 1) % names.len();
+            index = (index + 1) % order.len();
         }
+        let bg = order[index];
         text(u, 359., 142., names[bg], 8., 217, Align2::CENTER_CENTER);
         if bg != self.c.background {
             self.c.background = bg;
