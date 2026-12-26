@@ -11,11 +11,24 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&labelColor=292929)](#первый-запуск "Windows x64")
 [![Написано на Rust](https://img.shields.io/badge/Made_with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white&labelColor=292929)](#сборка "Написано на Rust")
 
-[**Скачать SIGHTX 0.6.9 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.9/SIGHTX-0.6.9-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases)
+[**Скачать SIGHTX 0.7.0 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.7.0/SIGHTX-0.7.0-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases)
 
 </div>
 
 SIGHTX показывает прицел по центру выбранного монитора поверх игры. Выбери один из шести готовых прицелов, нарисуй свой по пикселям или загрузи PNG с прозрачным фоном.
+
+**VirusTotal · 0 из 54** — на момент проверки ни один из 54 антивирусных движков не отметил `SIGHTX-0.7.0-x64.exe` как вредоносный. Результат относится только к этой сборке.
+
+[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1) · [Скачать SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.7.0/SHA256SUMS.txt)
+
+<details>
+<summary>Скриншот проверки и контрольная сумма</summary>
+
+[![Проверка SIGHTX 0.7.0 в VirusTotal — 0 из 54](docs/0.7.0/virustotal.png)](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1)
+
+**SHA-256** · `a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554`
+
+</details>
 
 ## Первый запуск
 
