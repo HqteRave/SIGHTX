@@ -49,6 +49,36 @@ fn tray_setting_roundtrip_and_legacy_default() {
     }
 }
 
+#[test]
+fn preview_theme_and_mirror_controls() {
+    let dir = PathBuf::from("target/test-profiles/preview-controls");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    files::save(&path, &crate::model::Config::default()).unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    frame(&mut app, vec![]);
+    let sight = app.c.sight.clone();
+    for i in 1..6 {
+        tap(&mut app, 440., 142.);
+        assert_eq!(app.c.background, i);
+        assert_eq!(app.scene.is_some(), i >= 3);
+    }
+    app.page = 3;
+    frame(&mut app, vec![]);
+    tap(&mut app, 294., 472.);
+    assert_eq!(app.c.accent, 1);
+    assert_eq!(app.c.sight, sight);
+    app.save();
+    let saved = files::read(&path).unwrap();
+    assert_eq!((saved.accent, saved.background), (1, 5));
+    app.page = 1;
+    frame(&mut app, vec![]);
+    tap(&mut app, 385., 142.);
+    tap(&mut app, 432., 142.);
+    assert_eq!(app.draft.symmetry, [true, true]);
+    tap(&mut app, 30., 171.);
+    assert_eq!(app.draft.image.pixels().filter(|p| p[3] != 0).count(), 4);
+}
 fn probe(app: &Studio) -> Option<Api> {
     use crate::worker::{Cmd, Notice};
     app.worker.tx.send(Cmd::Probe).unwrap();

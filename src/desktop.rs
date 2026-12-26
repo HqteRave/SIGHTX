@@ -16,6 +16,17 @@ unsafe extern "system" fn file_drop(
     _: usize,
     _: usize,
 ) -> isize {
+    if msg == crate::instance::RESTORE {
+        if IsWindowVisible(hwnd) == 0 {
+            crate::tray::remove(hwnd);
+        }
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+        windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0);
+        return 0;
+    }
     if msg != WM_DROPFILES {
         return DefSubclassProc(hwnd, msg, wp, lp);
     }
@@ -62,7 +73,19 @@ fn hwnd(window: &Window) -> HWND {
     };
     w.hwnd.get() as HWND
 }
-fn close(events: &ActiveEventLoop, w: &Window, studio: Option<&mut Studio>, smoke: bool) {
+fn suspend(canvas: &mut Canvas, app: &mut Studio) {
+    canvas.suspend(
+        app.scene.take().map(|(_, tex)| tex.id()),
+        app.board_tex.take().map(|tex| tex.id()),
+    );
+}
+fn close(
+    events: &ActiveEventLoop,
+    w: &Window,
+    studio: Option<&mut Studio>,
+    smoke: bool,
+    canvas: &mut Canvas,
+) {
     let handle = hwnd(w);
     // The tray's explicit exit command posts WM_CLOSE to the hidden window.
     if unsafe { IsWindowVisible(handle) } == 0 {
@@ -72,10 +95,12 @@ fn close(events: &ActiveEventLoop, w: &Window, studio: Option<&mut Studio>, smok
         if app.dirty {
             app.save();
         }
-        if !crate::tray::hide(handle) {
+        if crate::tray::hide(handle) {
+            suspend(canvas, app);
+        } else {
             app.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
-            w.request_redraw();
         }
+        w.request_redraw();
         return;
     }
     events.exit();
@@ -153,6 +178,9 @@ impl ApplicationHandler<Instant> for Desktop {
         unsafe {
             if SetWindowSubclass(hwnd(&win), Some(file_drop), 1, 0) != 0 {
                 DragAcceptFiles(hwnd(&win), 1);
+                if !self.smoke {
+                    crate::instance::mark(hwnd(&win));
+                }
             }
         }
         self.input = Some(egui_winit::State::new(
@@ -194,7 +222,13 @@ impl ApplicationHandler<Instant> for Desktop {
             return;
         };
         if matches!(event, WindowEvent::CloseRequested) {
-            close(events, w, self.studio.as_mut(), self.smoke);
+            close(
+                events,
+                w,
+                self.studio.as_mut(),
+                self.smoke,
+                &mut self.canvas,
+            );
             return;
         }
         let response = state.on_window_event(w, &event);
@@ -225,13 +259,13 @@ impl ApplicationHandler<Instant> for Desktop {
         let studio = self
             .studio
             .get_or_insert_with(|| Studio::new(ctx.clone(), self.session.clone(), self.smoke));
-        let output = ctx.run(input, |ctx| studio.update(ctx));
-        state.handle_platform_output(w, output.platform_output);
-        let scale = output.pixels_per_point;
         let visible = unsafe { IsWindowVisible(hwnd(w)) != 0 }
             && size.width > 0
             && size.height > 0
             && !w.is_minimized().unwrap_or(false);
+        let output = ctx.run(input, |ctx| studio.update(ctx, visible));
+        state.handle_platform_output(w, output.platform_output);
+        let scale = output.pixels_per_point;
         let jobs = if visible {
             ctx.tessellate(output.shapes, scale)
         } else {
@@ -253,8 +287,15 @@ impl ApplicationHandler<Instant> for Desktop {
             .flat_map(|v| v.commands)
         {
             match cmd {
-                ViewportCommand::Close => close(events, w, Some(studio), self.smoke),
-                ViewportCommand::Minimized(v) => w.set_minimized(v),
+                ViewportCommand::Close => {
+                    close(events, w, Some(studio), self.smoke, &mut self.canvas)
+                }
+                ViewportCommand::Minimized(v) => {
+                    if v {
+                        suspend(&mut self.canvas, studio);
+                    }
+                    w.set_minimized(v)
+                }
                 ViewportCommand::StartDrag => {
                     let _ = w.drag_window();
                 }

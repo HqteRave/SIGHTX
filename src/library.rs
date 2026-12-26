@@ -34,22 +34,59 @@ impl Card {
 }
 pub struct Library {
     path: PathBuf,
+    pub recovered: bool,
+    pub blocked: bool,
     pub items: Vec<Card>,
     dirty: bool,
 }
 impl Library {
+    fn read_cards(path: &std::path::Path) -> io::Result<Vec<Card>> {
+        let file = fs::File::open(path)?;
+        let mut items: Vec<Card> = serde_json::from_reader(BufReader::new(file))
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        for card in &mut items {
+            card.sight.expand_grid();
+            if !card.sight.valid()
+                || card.name.chars().count() > 24
+                || card.name.chars().any(char::is_control)
+            {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid sight"));
+            }
+        }
+        Ok(items)
+    }
     pub fn load(path: PathBuf) -> Self {
-        let mut items: Vec<Card> = fs::File::open(&path)
-            .ok()
-            .and_then(|file| serde_json::from_reader::<_, Vec<Card>>(BufReader::new(file)).ok())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|mut card| {
-                card.sight.expand_grid();
-                card
-            })
-            .filter(|card| card.sight.valid())
-            .collect();
+        let backup = path.with_extension("backup.json");
+        let mut recovered = false;
+        let mut blocked = false;
+        let mut items = match Self::read_cards(&path) {
+            Ok(items) => items,
+            Err(e) if e.kind() == io::ErrorKind::NotFound && !backup.exists() => Vec::new(),
+            Err(e) => {
+                match Self::read_cards(&backup) {
+                    Ok(items) => {
+                        recovered = true;
+                        if e.kind() != io::ErrorKind::NotFound {
+                            // Preserve the original bytes before repairing the primary.
+                            let stamp = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos();
+                            blocked = fs::copy(
+                                &path,
+                                path.with_extension(format!("corrupt-{stamp}.json")),
+                            )
+                            .is_err();
+                        }
+                        items
+                    }
+                    Err(_) => {
+                        blocked = true;
+                        Vec::new()
+                    }
+                }
+            }
+        };
         let mut number = items.iter().map(|c| c.number).max().unwrap_or_default();
         for card in items.iter_mut().rev() {
             if card.number == 0 && !card.sight.is_standard() {
@@ -59,8 +96,11 @@ impl Library {
         }
         Self {
             path,
+            dirty: recovered
+                || (!blocked && !items.is_empty() && Self::read_cards(&backup).is_err()),
             items,
-            dirty: false,
+            recovered,
+            blocked,
         }
     }
     pub fn remember(&mut self, s: &Sight) {
@@ -152,9 +192,66 @@ impl Library {
         self.dirty = true;
         self.items.remove(index).sight
     }
+    pub fn export(&self, path: &std::path::Path) -> io::Result<()> {
+        if path == self.path || path == self.path.with_extension("backup.json") || self.blocked {
+            return Err(io::Error::other("protected library"));
+        }
+        crate::files::atomic_json(path, &self.items)
+    }
+    pub fn import(&mut self, path: &std::path::Path) -> io::Result<usize> {
+        if self.blocked || fs::metadata(path)?.len() > 64 * 1024 * 1024 {
+            return Err(io::Error::other("unsafe import"));
+        }
+        let incoming = Self::read_cards(path)?;
+        let before = self.items.len();
+        for mut card in incoming {
+            if let Some(i) = self.find(&card.sight) {
+                // The same drawing can have different colors, sizing or names on
+                // another PC. Keep both variants without duplicating reimports.
+                let same_variant = |item: &Card| {
+                    let mut original = item.sight.clone();
+                    original.copy_id = card.sight.copy_id;
+                    original == card.sight
+                        && (item.name.is_empty() || card.name.is_empty() || item.name == card.name)
+                };
+                let i = if same_variant(&self.items[i]) {
+                    i
+                } else if let Some(other) = self.items.iter().position(same_variant) {
+                    other
+                } else {
+                    card.sight.copy_id = self
+                        .items
+                        .iter()
+                        .map(|c| c.sight.copy_id)
+                        .max()
+                        .unwrap_or(0)
+                        .wrapping_add(1);
+                    while card.sight.copy_id == 0 || self.find(&card.sight).is_some() {
+                        card.sight.copy_id = card.sight.copy_id.wrapping_add(1);
+                    }
+                    self.items.push(card);
+                    continue;
+                };
+                let current = &mut self.items[i];
+                if current.name.is_empty() {
+                    current.name = card.name;
+                }
+                current.favorite |= card.favorite;
+            } else {
+                self.items.push(card);
+            }
+        }
+        self.dirty = true;
+        self.flush()?;
+        Ok(self.items.len() - before)
+    }
     pub fn flush(&mut self) -> io::Result<()> {
+        if self.blocked {
+            return Err(io::Error::other("unreadable library"));
+        }
         if self.dirty {
             crate::files::atomic_json(&self.path, &self.items)?;
+            crate::files::atomic_json(&self.path.with_extension("backup.json"), &self.items)?;
             self.dirty = false;
         }
         Ok(())
@@ -163,6 +260,45 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn recovery_and_transfer() {
+        let dir = PathBuf::from(format!(
+            "target/test-profiles/transfer-{}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("library.json");
+        fs::write(&path, "[]").unwrap();
+        let mut a = Library::load(path.clone());
+        a.duplicate(Sight::default(), "A");
+        a.toggle_star(0);
+        a.rename(0, "Тест");
+        a.flush().unwrap();
+        let export = dir.join("export.json");
+        a.export(&export).unwrap();
+        fs::write(&path, "[broken").unwrap();
+        let mut b = Library::load(path.clone());
+        assert!(b.recovered && b.items[0].favorite);
+        b.flush().unwrap();
+        assert_eq!(Library::load(path.clone()).items[0].name, "Тест");
+        b.remove(0);
+        b.flush().unwrap();
+        assert_eq!(b.import(&export).unwrap(), 1);
+        assert_eq!(b.import(&export).unwrap(), 0);
+        b.rename(0, "Локальная копия");
+        assert_eq!(b.import(&export).unwrap(), 1);
+        assert_eq!(b.import(&export).unwrap(), 0);
+        assert_eq!(b.items[0].name, "Локальная копия");
+        assert_eq!(b.items[1].name, "Тест");
+        fs::write(&export, "[{}]").unwrap();
+        assert!(b.import(&export).is_err());
+        assert_eq!(b.items.len(), 2);
+        fs::write(&path, "bad").unwrap();
+        fs::write(path.with_extension("backup.json"), "bad").unwrap();
+        let mut damaged = Library::load(path.clone());
+        assert!(damaged.blocked && damaged.flush().is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "bad");
+    }
     #[test]
     fn old_library_and_independent_copies() {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-profiles");

@@ -1,6 +1,6 @@
 [package]
 name = "sightx"
-version = "0.6.8"
+version = "0.6.9"
 edition = "2021"
 license = "MIT"
 
@@ -14,7 +14,7 @@ egui-winit = {version="0.31",default-features=false}
 winit = {version="0.30",default-features=false,features=["rwh_06"]}
 winreg = "0.55"
 rfd = "0.15"
-windows-sys = {version="0.59",features=["Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_Threading","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Controls","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_System_LibraryLoader","Win32_Storage_FileSystem"]}
+windows-sys = {version="0.59",features=["Win32_Foundation","Win32_System_Diagnostics_ToolHelp","Win32_System_Threading","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging","Win32_UI_Shell","Win32_UI_Controls","Win32_UI_HiDpi","Win32_UI_Input_KeyboardAndMouse","Win32_System_LibraryLoader","Win32_Storage_FileSystem","Win32_Security","Win32_Networking_WinHttp"]}
 [profile.release]
 strip=true
 lto="thin"

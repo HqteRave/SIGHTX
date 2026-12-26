@@ -75,13 +75,66 @@ fn click(u: &Ui, rect: Rect) -> Response {
     )
     .on_hover_cursor(CursorIcon::PointingHand)
 }
+const ACCENTS: [Color32; 6] = [
+    Color32::WHITE,
+    Color32::from_rgb(92, 219, 255),
+    Color32::from_rgb(128, 244, 176),
+    Color32::from_rgb(255, 202, 102),
+    Color32::from_rgb(255, 134, 134),
+    Color32::from_rgb(196, 160, 255),
+];
+fn accent(u: &Ui) -> Color32 {
+    u.ctx()
+        .data(|d| d.get_temp(Id::new("sightx-accent")))
+        .unwrap_or(Color32::WHITE)
+}
+fn tint(a: Color32, b: Color32, t: f32) -> Color32 {
+    let f = |x: u8, y: u8| egui::lerp((x as f32)..=(y as f32), t) as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
 fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
     let a = click(u, rect);
-    panel(
-        u,
+    let hint = match t {
+        "X" => "Закрыть окно по настройке трея",
+        "-" => "Свернуть на панель задач",
+        "ПРИМЕНИТЬ" => "Выбрать рисунок и добавить его в библиотеку",
+        "ОЧИСТИТЬ" => "Очистить текущий эскиз. Действие можно отменить",
+        "ВЕРНУТЬ НАЗАД" => "Отменить последний мазок вместе с отражениями",
+        "БИБЛИОТЕКА" => "Стандартные, сохранённые и избранные прицелы",
+        "ИМПОРТ JSON" => "Объединить с библиотекой. Имеющиеся рисунки сохранятся",
+        "ЭКСПОРТ JSON" => "Сохранить прицелы, имена, избранное и порядок одним файлом",
+        "ПРОВЕРИТЬ" => "Проверить последнюю стабильную версию на GitHub",
+        "СОХРАНИТЬ PNG" => "Сохранить рисунок на прозрачном фоне",
+        "ПО X" => "Отразить слева направо",
+        "ПО Y" => "Отразить сверху вниз",
+        "<" | ">" if rect.top() < 150. => "Листайте фоны. Можно нажать на сам предпросмотр",
+        "<" | ">" => "Переключить страницу",
+        "ОРИГИНАЛ" => "Вернуть исходные цвета PNG",
+        "СВОЙ ЦВЕТ" => "Выбрать цвет прицела по палитре или HEX",
+        "1:1" => "Использовать исходный размер изображения",
+        "НОВЫЙ 20 X 20" => "Создать пустой эскиз, сохранив предыдущий",
+        "К ПРИЦЕЛУ" => "Вернуться к настройке прицела",
+        _ if t.starts_with("ОБНОВИТЬ") => "Открыть последний релиз SIGHTX на GitHub",
+        _ if rect.left() == 275. && rect.width() == 178. => {
+            "Задать новую клавишу или сочетание. Esc — отмена"
+        }
+        _ => t,
+    };
+    let a = a.on_hover_text(hint);
+    let hover = u
+        .ctx()
+        .animate_bool_with_time(a.id.with("hover"), a.hovered(), 0.12);
+    let lit = u
+        .ctx()
+        .animate_bool_with_time(a.id.with(("lit", t)), active, 0.12);
+    let color = accent(u);
+    u.painter()
+        .rect_filled(rect, 0., tint(g(17 + (hover * 20.) as u8), color, lit));
+    u.painter().rect_stroke(
         rect,
-        if active { 245 } else { 17 },
-        if active || a.hovered() { 238 } else { 56 },
+        0.,
+        (1., tint(g(56), color, hover.max(lit))),
+        StrokeKind::Inside,
     );
     text(
         u,
@@ -93,20 +146,28 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
         } else {
             8.
         },
-        if active { 8 } else { 203 },
+        (213. - lit * 205.) as u8,
         Align2::CENTER_CENTER,
     );
     a.clicked()
 }
 fn toggle(u: &Ui, x: f32, y: f32, on: bool) -> bool {
     let rect = r(x, y - 8., 30., 16.);
-    let a = click(u, rect);
+    let a = click(u, rect).on_hover_text(match (x as i32, y as i32) {
+        (_, 398) => "Запускать при входе в Windows. Включите также трей для запуска без окна",
+        (_, 430) => "Крестик скроет редактор. Правый клик в трее откроет меню выхода",
+        (_, 522) => "Направляющие не попадут в готовый прицел",
+        (83, _) => "Чёрная обводка для светлых сцен",
+        _ => "Точка в центре прицела",
+    });
+    let t = u
+        .ctx()
+        .animate_bool_with_time(a.id.with("toggle"), on, 0.12);
     panel(u, rect, 35, if on || a.hovered() { 200 } else { 68 });
-    panel(
-        u,
-        r(x + if on { 17. } else { 3. }, y - 5., 10., 10.),
-        if on { 255 } else { 115 },
-        0,
+    u.painter().rect_filled(
+        r(x + 3. + 14. * t, y - 5., 10., 10.),
+        0.,
+        tint(g(115), accent(u), t),
     );
     a.clicked()
 }
@@ -216,7 +277,10 @@ impl Studio {
     pub fn draw(&mut self, u: &mut Ui) {
         let extra = if self.page == 1 { 124. } else { 0. };
         let width = 470. + extra;
-        let height = [705., 698., 436., 508., 630.][self.page];
+        let height = [705., 698., 436., 634., 630.][self.page];
+        let color = ACCENTS[self.c.accent % ACCENTS.len()];
+        u.ctx()
+            .data_mut(|d| d.insert_temp(Id::new("sightx-accent"), color));
         let ctx = u.ctx().clone();
         if self.height != height {
             self.height = height;
@@ -277,9 +341,22 @@ impl Studio {
         {
             let tab = (width - 2.) / 4.;
             let x = 1. + tab * i as f32;
-            let a = click(u, r(x, 78., tab, 43.));
+            let a = click(u, r(x, 78., tab, 43.)).on_hover_text(
+                [
+                    "Форма, цвет и предпросмотр",
+                    "Рисование и симметрия",
+                    "Назначения клавиш",
+                    "Монитор, API, оформление и обновления",
+                ][i],
+            );
             let on = self.page == i;
-            panel(u, a.rect, if on { 20 } else { 7 }, 28);
+            let k = if self.smoke > 0 {
+                on as u8 as f32
+            } else {
+                ctx.animate_bool_with_time(a.id.with("tab"), on, 0.12)
+            };
+            let hover = ctx.animate_bool_with_time(a.id.with("tab_hover"), a.hovered(), 0.12);
+            panel(u, a.rect, 7 + (13. * k + 7. * hover) as u8, 28);
             text(
                 u,
                 x + tab * 0.5,
@@ -295,8 +372,10 @@ impl Studio {
                 },
                 Align2::CENTER_CENTER,
             );
-            if on {
-                panel(u, r(x + 18., 119., tab - 36., 2.), 255, 0)
+            if k > 0. {
+                let w = (tab - 36.) * k;
+                u.painter()
+                    .rect_filled(r(x + (tab - w) / 2., 119., w, 2.), 0., color);
             }
             if a.clicked() {
                 self.page = i;
@@ -306,6 +385,12 @@ impl Studio {
         }
         if self.page != 0 && self.palette.is_some() {
             self.refresh_preview();
+        }
+        if self.page != 0 {
+            self.scene = None;
+        }
+        if self.page != 1 {
+            self.board_tex = None;
         }
         match self.page {
             0 => self.cross(u),
@@ -344,11 +429,22 @@ impl Studio {
             u,
             17.,
             height - 14.,
-            "SIGHTX / СБОРКА 0.6.8",
+            concat!("SIGHTX / СБОРКА ", env!("CARGO_PKG_VERSION")),
             7.,
             95,
             Align2::LEFT_CENTER,
         );
+        if let Some(tag) = &self.updates.newer {
+            if button(
+                u,
+                r(width - 212., height - 25., 195., 20.),
+                &format!("ОБНОВИТЬ  {tag}"),
+                true,
+            ) {
+                crate::updates::open();
+            }
+            return;
+        }
         text(
             u,
             452. + extra,
@@ -362,32 +458,83 @@ impl Studio {
     fn cross(&mut self, u: &mut Ui) {
         label(u, 17., 142., "01 / ПРЕДПРОСМОТР");
         let area = r(17., 157., 436., 154.);
-        panel(u, area, 5, 42);
-        for i in 0..27 {
-            panel(u, r(18. + 16. * i as f32, 158., 1., 152.), 14, 0)
+        let names = ["СЕТКА", "СВЕТЛЫЙ", "ТЁМНЫЙ", "ПЕРЕХОД", "БАЗА", "ЗИМА"];
+        let mut bg = self.c.background % names.len();
+        let preview = click(u, area)
+            .on_hover_text("ЛКМ — следующий фон, ПКМ — предыдущий. Прицел показан 1:1");
+        if button(u, r(265., 131., 27., 21.), "<", false) || preview.secondary_clicked() {
+            bg = (bg + names.len() - 1) % names.len();
         }
-        for j in 0..10 {
-            panel(u, r(18., 158. + 16. * j as f32, 434., 1.), 14, 0)
+        if button(u, r(426., 131., 27., 21.), ">", false) || preview.clicked() {
+            bg = (bg + 1) % names.len();
         }
-        text(
+        text(u, 359., 142., names[bg], 8., 217, Align2::CENTER_CENTER);
+        if bg != self.c.background {
+            self.c.background = bg;
+            self.scene = None;
+            self.schedule_save();
+        }
+        panel(
             u,
-            27.,
-            171.,
-            "SIGHTX // ПРИЦЕЛ",
-            7.,
-            92,
-            Align2::LEFT_CENTER,
+            area,
+            match bg {
+                1 => 235,
+                2 => 22,
+                _ => 5,
+            },
+            42,
         );
-        if let Some(d) = self.screens.get(self.screen()) {
+        if bg >= 3 {
+            let files: [&[u8]; 3] = [
+                include_bytes!("../assets/passage.png"),
+                include_bytes!("../assets/base.png"),
+                include_bytes!("../assets/winter.png"),
+            ];
+            if self.scene.as_ref().map(|v| v.0) != Some(bg) {
+                let im = image::load_from_memory(files[bg - 3])
+                    .expect("built-in scene")
+                    .into_rgba8();
+                self.scene = Some((
+                    bg,
+                    u.ctx().load_texture(
+                        "STALZONE",
+                        ColorImage::from_rgba_unmultiplied([434, 152], im.as_raw()),
+                        TextureOptions::LINEAR,
+                    ),
+                ));
+            }
+            if let Some((_, tex)) = &self.scene {
+                u.painter()
+                    .image(tex.id(), area.shrink(1.), r(0., 0., 1., 1.), Color32::WHITE);
+            }
+        }
+        if bg == 0 {
+            for i in 0..27 {
+                panel(u, r(18. + 16. * i as f32, 158., 1., 152.), 14, 0)
+            }
+            for j in 0..10 {
+                panel(u, r(18., 158. + 16. * j as f32, 434., 1.), 14, 0)
+            }
             text(
                 u,
-                443.,
+                27.,
                 171.,
-                &format!("{} x {}", d.w, d.h),
+                "SIGHTX // ПРИЦЕЛ",
                 7.,
                 92,
-                Align2::RIGHT_CENTER,
-            )
+                Align2::LEFT_CENTER,
+            );
+            if let Some(d) = self.screens.get(self.screen()) {
+                text(
+                    u,
+                    443.,
+                    171.,
+                    &format!("{} x {}", d.w, d.h),
+                    7.,
+                    92,
+                    Align2::RIGHT_CENTER,
+                )
+            }
         }
         let p = u.ctx().pixels_per_point();
         let center = area.center();
@@ -445,6 +592,7 @@ impl Studio {
                 let a = u
                     .interact(rect, Id::new(name), Sense::click_and_drag())
                     .on_hover_cursor(CursorIcon::PointingHand);
+                let a = a.on_hover_text(format!("{} · {}–{}", name, lo, hi));
                 if a.is_pointer_button_down_on() {
                     if let Some(pos) = a.interact_pointer_pos() {
                         v = lo
@@ -470,7 +618,7 @@ impl Studio {
                 0,
             );
             u.painter()
-                .circle_filled(pos2(x, y), 6.5, g(if enabled { 250 } else { 85 }));
+                .circle_filled(pos2(x, y), 6.5, if enabled { accent(u) } else { g(85) });
             text(
                 u,
                 453.,
@@ -750,6 +898,18 @@ impl Studio {
     fn edit(&mut self, u: &mut Ui) {
         let side = self.draft.image.width() as usize;
         label(u, 17., 143., &format!("РЕДАКТОР / СЕТКА {side} X {side}"));
+        label(u, 275., 143., "СИММЕТРИЯ");
+        for (i, name) in ["ПО X", "ПО Y"].iter().enumerate() {
+            if button(
+                u,
+                r(359. + i as f32 * 52., 131., 48., 22.),
+                name,
+                self.draft.symmetry[i],
+            ) {
+                self.draft.end();
+                self.draft.symmetry[i] = !self.draft.symmetry[i];
+            }
+        }
         let board = r(17., 159., 442., 442.);
         panel(u, board, 8, 52);
         let a = u
@@ -873,7 +1033,8 @@ impl Studio {
         .enumerate()
         {
             let y = 181. + i as f32 * 58.;
-            let control = click(u, r(17., y - 22., 250., 44.));
+            let control = click(u, r(17., y - 22., 250., 44.))
+                .on_hover_text("Включить или отключить назначение без сброса клавиши");
             if control.clicked() {
                 self.listen(None);
                 self.c.enabled[i] = !self.c.enabled[i];
@@ -1019,7 +1180,7 @@ impl Studio {
         }
         label(u, 17., 299., "ИМПОРТ ПРИЦЕЛА");
         let area = r(17., 311., 436., 66.);
-        let a = click(u, area);
+        let a = click(u, area).on_hover_text("Выберите PNG с прозрачным фоном до 16 МиБ");
         panel(u, area, 13, if a.hovered() { 190 } else { 64 });
         text(
             u,
@@ -1069,6 +1230,82 @@ impl Studio {
         }
         if self.autostart && self.c.close_to_tray && previous != (true, true) {
             self.status = "ПРИ ВХОДЕ В WINDOWS — СРАЗУ В ТРЕЙ";
+        }
+        panel(u, r(17., 451., 436., 1.), 37, 0);
+        label(u, 17., 475., "АКЦЕНТ ИНТЕРФЕЙСА");
+        for (i, &c) in ACCENTS.iter().enumerate() {
+            let area = r(245. + 36. * i as f32, 463., 28., 24.);
+            let a = click(u, area).on_hover_text(
+                [
+                    "Монохромный",
+                    "Ледяной",
+                    "Мята",
+                    "Янтарь",
+                    "Коралл",
+                    "Сирень",
+                ][i],
+            );
+            panel(
+                u,
+                area,
+                12,
+                if i == self.c.accent {
+                    245
+                } else if a.hovered() {
+                    145
+                } else {
+                    50
+                },
+            );
+            u.painter().rect_filled(area.shrink(4.), 0., c);
+            if a.clicked() {
+                self.c.accent = i;
+                self.schedule_save();
+                self.status = "ЦВЕТ ИНТЕРФЕЙСА ИЗМЕНЁН";
+            }
+        }
+        label(u, 17., 511., "БИБЛИОТЕКА");
+        if button(u, r(187., 498., 128., 27.), "ИМПОРТ JSON", false) {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("SIGHTX", &["json"])
+                .pick_file()
+            {
+                self.status = match self.library.import(&path) {
+                    Ok(0) => "БИБЛИОТЕКА ОБЪЕДИНЕНА",
+                    Ok(_) => "ПРИЦЕЛЫ ИМПОРТИРОВАНЫ",
+                    Err(_) => "ОШИБКА ИМПОРТА БИБЛИОТЕКИ",
+                };
+            }
+        }
+        if button(u, r(325., 498., 128., 27.), "ЭКСПОРТ JSON", false) {
+            if let Some(path) = rfd::FileDialog::new()
+                .add_filter("SIGHTX", &["json"])
+                .set_file_name("SIGHTX-library.json")
+                .save_file()
+            {
+                self.library.remember(&self.c.sight);
+                self.status = if path != self.path && self.library.export(&path).is_ok() {
+                    "БИБЛИОТЕКА СОХРАНЕНА"
+                } else {
+                    "ОШИБКА ЭКСПОРТА"
+                };
+            }
+        }
+        label(u, 17., 550., "ОБНОВЛЕНИЯ");
+        text(
+            u,
+            306.,
+            550.,
+            self.updates.state,
+            7.,
+            163,
+            Align2::RIGHT_CENTER,
+        );
+        if button(u, r(325., 537., 128., 27.), "ПРОВЕРИТЬ", false) {
+            self.updates.start(self.ctx.clone());
+        }
+        if self.library.blocked {
+            self.status = "ОШИБКА БИБЛИОТЕКИ · ЗАПИСЬ ЗАБЛОКИРОВАНА";
         }
     }
     fn pick_png(&mut self) {

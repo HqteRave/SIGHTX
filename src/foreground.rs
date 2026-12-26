@@ -192,12 +192,17 @@ impl Foreground {
     pub fn matches(&mut self, api: Api) -> bool {
         let hwnd = unsafe { GetForegroundWindow() };
         if hwnd.is_null() || unsafe { IsIconic(hwnd) != 0 } {
+            *self = Self::default();
             return false;
         }
         self.matches_window(hwnd, api)
     }
     fn matches_window(&mut self, hwnd: HWND, api: Api) -> bool {
         let pid = window_pid(hwnd);
+        if pid == std::process::id() || pid == 0 {
+            *self = Self::default();
+            return false;
+        }
         if self.pid != pid || self.hwnd != hwnd as usize {
             self.pid = pid;
             self.hwnd = hwnd as usize;

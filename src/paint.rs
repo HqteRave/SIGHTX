@@ -40,6 +40,15 @@ fn fingerprint(jobs: &[ClippedPrimitive], scale: f32) -> u64 {
     hash.finish()
 }
 impl Canvas {
+    // Hidden windows may not receive another WM_PAINT before restoration.
+    // Keep the font atlas and persistent UI handles, discard only rebuildable data.
+    pub fn suspend(&mut self, scene: Option<TextureId>, board: Option<TextureId>) {
+        self.pixels = Vec::new();
+        self.last_frame = None;
+        for id in [scene, board].into_iter().flatten() {
+            self.textures.remove(&id);
+        }
+    }
     pub fn render(
         &mut self,
         jobs: &[ClippedPrimitive],

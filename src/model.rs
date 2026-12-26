@@ -33,6 +33,10 @@ pub struct Config {
     pub visible: bool,
     #[serde(default)]
     pub close_to_tray: bool,
+    #[serde(default)]
+    pub accent: usize,
+    #[serde(default)]
+    pub background: usize,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Sight {
@@ -97,6 +101,8 @@ impl Default for Config {
 
             visible: true,
             close_to_tray: false,
+            accent: 0,
+            background: 0,
         }
     }
 }

@@ -5,6 +5,7 @@ mod files;
 mod foreground;
 mod gpu;
 mod hotkey;
+mod instance;
 mod library;
 mod model;
 mod overlay;
@@ -12,6 +13,7 @@ mod paint;
 mod startup;
 mod tray;
 mod ui;
+mod updates;
 mod worker;
 use egui::*;
 use model::Config;
@@ -33,6 +35,8 @@ struct Studio {
     draft: editor::Sketches,
     board_tex: Option<TextureHandle>,
     show_center: bool,
+    scene: Option<(usize, TextureHandle)>,
+    updates: updates::Updates,
     palette: Option<ui::Palette>,
     preview: TextureHandle,
     light: TextureHandle,
@@ -96,6 +100,9 @@ impl Studio {
         for s in c.recent.iter().rev() {
             library.remember(s);
         }
+        if library.recovered {
+            status = "БИБЛИОТЕКА ВОССТАНОВЛЕНА ИЗ КОПИИ";
+        }
         if !smoke && library.flush().is_err() {
             status = "ОШИБКА БИБЛИОТЕКИ"
         }
@@ -106,7 +113,13 @@ impl Studio {
             status = "ОШИБКА АВТОЗАПУСКА";
             false
         });
+        let mut updates = updates::Updates::default();
+        if !smoke && !cfg!(test) {
+            updates.start(ctx.clone());
+        }
         Self {
+            updates,
+            scene: None,
             worker: Worker::start(ctx.clone(), c.clone()),
             screens: overlay::displays(),
             save_at: None,
@@ -301,10 +314,11 @@ impl Drop for Studio {
     }
 }
 impl Studio {
-    fn update(&mut self, ctx: &Context) {
+    fn update(&mut self, ctx: &Context, visible: bool) {
         if self.listening.is_some() && !ctx.input(|i| i.focused) {
             self.listen(None)
         }
+        self.updates.poll();
         while let Ok(note) = self.worker.rx.try_recv() {
             match note {
                 #[cfg(test)]
@@ -359,6 +373,12 @@ impl Studio {
                     )
                 }
             }
+        }
+        // Drain worker messages and save timers even when the editor is hidden.
+        if !visible && self.smoke == 0 {
+            self.scene = None;
+            self.board_tex = None;
+            return;
         }
         CentralPanel::default()
             .frame(Frame::NONE.fill(Color32::BLACK))
@@ -457,6 +477,10 @@ fn local_storage() -> Option<PathBuf> {
     (result == 0 && len > 0).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..len])))
 }
 fn main() {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(updates::QUERY)) {
+        updates::run_query();
+        return;
+    }
     let smoke = std::env::args().any(|a| a == "--smoke" || a == "--measure");
     let dir = local_storage()
         .expect("Local AppData unavailable")
@@ -464,6 +488,18 @@ fn main() {
         .join(if smoke { "test-data" } else { "" });
     fs::create_dir_all(&dir).unwrap();
     let session = dir.join("session.json");
+    let _instance = if smoke {
+        None
+    } else {
+        match instance::claim(startup::login_launch(false)) {
+            Ok(Some(guard)) => Some(guard),
+            Ok(None) => return,
+            Err(e) => {
+                let _ = fs::write(dir.join("errors.log"), e.to_string());
+                return;
+            }
+        }
+    };
     if !smoke && !session.exists() {
         if let Some(old) = std::env::current_exe().ok().and_then(|p| {
             let dir = p.parent()?;

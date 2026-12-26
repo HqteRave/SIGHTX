@@ -156,7 +156,7 @@ impl Worker {
                     }
                 }
                 held = pressed;
-                let matches = foreground.matches(c.api);
+                let matches = c.visible && foreground.matches(c.api);
                 #[cfg(not(test))]
                 let probe = false;
                 let needed = probe || (matches && c.visible);
@@ -185,17 +185,20 @@ impl Worker {
                     }
                     redraw = false;
                 }
-                let show = ok && c.visible && matches && ov.ads(hide && !listening);
+                let aiming = hide && !listening;
+                let show = ok && c.visible && matches && ov.ads(aiming);
                 if active != show {
                     ov.show(show);
                     active = show
                 }
                 // UI commands wake the overlay immediately. With no shortcuts
                 // the timeout only serves the Win32 message queue.
-                let timeout = if listening || c.enabled.contains(&true) {
+                let timeout = if listening || (matches && c.enabled.contains(&true)) {
                     12
                 } else if active {
                     20
+                } else if c.enabled[0] || c.enabled[2] {
+                    24
                 } else {
                     100
                 };

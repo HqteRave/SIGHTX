@@ -61,6 +61,7 @@ impl std::ops::DerefMut for Sketches {
 pub struct Draft {
     pub source: Option<Sight>,
     pub image: RgbaImage,
+    pub symmetry: [bool; 2],
     undo: Vec<RgbaImage>,
     stroke: Option<(PointerButton, i32, i32)>,
 }
@@ -69,6 +70,7 @@ impl Draft {
         Self {
             image: RgbaImage::new(GRID as u32, GRID as u32),
             source: None,
+            symmetry: [false; 2],
             undo: vec![],
             stroke: None,
         }
@@ -204,10 +206,19 @@ impl Draft {
         } else {
             ink
         };
+        let [mx, my] = self.symmetry;
+        let (w, h) = (self.image.width() - 1, self.image.height() - 1);
+        let points = |x: u32, y: u32| {
+            let (rx, ry) = (if mx { w - x } else { x }, if my { h - y } else { y });
+            [(x, y), (rx, y), (x, ry), (rx, ry)]
+        };
         let (px, py) = match self.stroke {
             Some((last, a, b)) if last == button => (a, b),
             _ => {
-                if self.image[(x as u32, y as u32)] == color {
+                if points(x as u32, y as u32)
+                    .iter()
+                    .all(|&p| self.image[p] == color)
+                {
                     return;
                 }
                 self.snapshot();
@@ -218,8 +229,32 @@ impl Draft {
         for k in 0..=steps {
             let ix = px + (x - px) * k / steps;
             let iy = py + (y - py) * k / steps;
-            self.image[(ix as u32, iy as u32)] = color;
+            for pos in points(ix as u32, iy as u32) {
+                self.image[pos] = color;
+            }
         }
         self.stroke = Some((button, x, y));
+    }
+}
+#[test]
+fn mirror_strokes() {
+    for (axes, count) in [
+        ([false, false], 1),
+        ([true, false], 2),
+        ([false, true], 2),
+        ([true, true], 4),
+    ] {
+        let mut d = Draft::blank();
+        d.symmetry = axes;
+        d.paint(PointerButton::Primary, 1, 2, Rgba([255; 4]));
+        d.end();
+        assert_eq!(d.image.pixels().filter(|p| p[3] > 0).count(), count);
+        d.paint(PointerButton::Secondary, 1, 2, Rgba([255; 4]));
+        d.end();
+        assert!(d.empty());
+        d.undo();
+        assert!(!d.empty());
+        d.undo();
+        assert!(d.empty());
     }
 }

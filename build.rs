@@ -105,6 +105,10 @@ fn main() {
     }
     resource(&mut res, 14, 1, &group);
     fs::write(dir.join("icon.res"), res).unwrap();
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg={}", dir.join("icon.res").display());
+        return;
+    }
     assert!(Command::new("windres")
         .current_dir(&dir)
         .args(["-J", "res", "-O", "coff", "icon.res", "icon.o"])
