@@ -19,16 +19,7 @@ SIGHTX показывает прицел по центру выбранного 
 
 **VirusTotal · 0 из 54** — на момент проверки ни один из 54 антивирусных движков не отметил `SIGHTX-0.7.0-x64.exe` как вредоносный. Результат относится только к этой сборке.
 
-[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1) · [Скачать SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.7.0/SHA256SUMS.txt)
-
-<details>
-<summary>Скриншот проверки и контрольная сумма</summary>
-
-[![Проверка SIGHTX 0.7.0 в VirusTotal — 0 из 54](docs/0.7.0/virustotal.png)](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1)
-
-**SHA-256** · `a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554`
-
-</details>
+[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1) · [Скачать SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.7.0/SHA256SUMS.txt) · [Архив проверки](#virustotal)
 
 ## Первый запуск
 
@@ -133,13 +124,17 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 
 Код SIGHTX распространяется по [MIT](LICENSE). Шрифт Press Start 2P распространяется по [SIL Open Font License 1.1](assets/pressstart2p.txt).
 
+<a id="virustotal"></a>
+
 <details>
-<summary>Архив проверки VirusTotal для 0.6.5</summary>
+<summary>Архив проверки VirusTotal для 0.7.0</summary>
 
-На момент проверки **ни один из 70 антивирусных движков** не отметил файл `SIGHTX-0.6.5-x64.exe` как вредоносный. Результат относится только к этой сборке и не гарантирует полной безопасности.
+На момент проверки **ни один из 54 антивирусных движков** не отметил файл `SIGHTX-0.7.0-x64.exe` как вредоносный. Результат относится только к этой сборке и не гарантирует полной безопасности.
 
-[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1) · [SHA-256 версии 0.6.5](https://github.com/HqteRave/SIGHTX/releases/download/v0.6.5/SHA256SUMS.txt)
+[Открыть отчёт VirusTotal](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1) · [SHA-256 версии 0.7.0](https://github.com/HqteRave/SIGHTX/releases/download/v0.7.0/SHA256SUMS.txt)
 
-[![Результат проверки SIGHTX 0.6.5 в VirusTotal — 0 из 70](docs/virustotal-0.6.5.png)](https://www.virustotal.com/gui/file/37b3cae50c22fb135de842c963a2267ff2f64af68014ab5eca2681946ea48860?nocache=1)
+[![Проверка SIGHTX 0.7.0 в VirusTotal — 0 из 54](docs/0.7.0/virustotal.png)](https://www.virustotal.com/gui/file/a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554?nocache=1)
+
+**SHA-256** · `a9ccfb25f48e9eebc6b46f4f8188a632db5a3629af28ad2fc721fa7f7a123554`
 
 </details>
