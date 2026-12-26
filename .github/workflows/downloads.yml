@@ -1,0 +1,41 @@
+name: SIGHTX EXE downloads
+on:
+  schedule:
+    - cron: '17 * * * *'
+  release:
+    types: [published, edited, deleted]
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/downloads.yml]
+
+permissions:
+  contents: write
+
+concurrency: sightx-downloads
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Update the badge only when the count changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          count=$(gh api --paginate "$repo/releases?per_page=100" |
+            jq -s '[.[][] | select(.draft == false) | .assets[] |
+              select(.name | ascii_downcase | endswith(".exe")) | .download_count] | add // 0')
+          path="$repo/contents/downloads.json"
+          file=$(gh api "$path?ref=badges")
+          old=$(jq -r '.content | @base64d' <<< "$file")
+          if [[ $(jq -r '.message' <<< "$old") == "$count" ]]; then
+            echo "EXE downloads unchanged: $count"
+            exit 0
+          fi
+          content=$(jq -c --arg n "$count" '.message = $n' <<< "$old" | base64 -w0)
+          gh api --silent --method PUT "$path" -f branch=badges \
+            -f sha="$(jq -r '.sha' <<< "$file")" -f content="$content" \
+            -f message="docs: update SIGHTX EXE downloads to $count"
