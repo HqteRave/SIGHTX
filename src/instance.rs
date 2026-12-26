@@ -29,6 +29,62 @@ unsafe extern "system" fn find(hwnd: HWND, data: isize) -> i32 {
     1
 }
 
+// Pre-0.6.9 editors do not own the mutex. Match the editor and its
+// overlay in the same process, even when the executable was renamed.
+unsafe fn legacy_editor() -> Option<HWND> {
+    let mut editor = std::ptr::null_mut();
+    loop {
+        editor = FindWindowExW(
+            std::ptr::null_mut(),
+            editor,
+            w!("Window Class"),
+            w!("SIGHTX"),
+        );
+        if editor.is_null() {
+            return None;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(editor, &mut pid);
+        if pid == 0 {
+            continue;
+        }
+        let mut overlay = std::ptr::null_mut();
+        loop {
+            overlay = FindWindowExW(
+                std::ptr::null_mut(),
+                overlay,
+                w!("STATIC"),
+                w!("SIGHTX Overlay"),
+            );
+            if overlay.is_null() {
+                break;
+            }
+            let mut owner = 0;
+            GetWindowThreadProcessId(overlay, &mut owner);
+            if owner == pid {
+                return Some(editor);
+            }
+        }
+    }
+}
+
+unsafe fn show_legacy(hwnd: HWND) {
+    let mut pid = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid != 0 {
+        AllowSetForegroundWindow(pid);
+    }
+    if IsWindowVisible(hwnd) == 0 {
+        // Let the legacy tray handler remove its own icon.
+        PostMessageW(hwnd, crate::tray::CALLBACK, 1, WM_LBUTTONUP as isize);
+    } else {
+        if IsIconic(hwnd) != 0 {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        SetForegroundWindow(hwnd);
+    }
+}
+
 pub fn claim(login: bool) -> std::io::Result<Option<Instance>> {
     unsafe {
         for _ in 0..60 {
@@ -37,7 +93,14 @@ pub fn claim(login: bool) -> std::io::Result<Option<Instance>> {
                 return Err(std::io::Error::last_os_error());
             }
             if GetLastError() != ERROR_ALREADY_EXISTS {
-                return Ok(Some(Instance(handle)));
+                let guard = Instance(handle);
+                if let Some(hwnd) = legacy_editor() {
+                    if !login {
+                        show_legacy(hwnd);
+                    }
+                    return Ok(None);
+                }
+                return Ok(Some(guard));
             }
             CloseHandle(handle);
             if login {

@@ -12,7 +12,7 @@ use windows_sys::Win32::{
     },
 };
 
-const CALLBACK: u32 = WM_APP + 0x531;
+pub(crate) const CALLBACK: u32 = WM_APP + 0x531;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 
