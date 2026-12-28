@@ -8,7 +8,16 @@ use windows_sys::{
     },
 };
 
-const MARK: *const u16 = w!("SIGHTX.Editor.09F14470");
+const MARK: *const u16 = if crate::LAB {
+    w!("SIGHTX.Lab.Editor.080")
+} else {
+    w!("SIGHTX.Editor.09F14470")
+};
+const MUTEX: *const u16 = if crate::LAB {
+    w!("Local\\SIGHTX.Lab.Editor.080")
+} else {
+    w!("Local\\SIGHTX.Editor.09F14470")
+};
 pub const RESTORE: u32 = WM_APP + 0x532;
 
 pub struct Instance(HANDLE);
@@ -88,12 +97,15 @@ unsafe fn show_legacy(hwnd: HWND) {
 pub fn claim(login: bool) -> std::io::Result<Option<Instance>> {
     unsafe {
         for _ in 0..60 {
-            let handle = CreateMutexW(null(), 0, w!("Local\\SIGHTX.Editor.09F14470"));
+            let handle = CreateMutexW(null(), 0, MUTEX);
             if handle.is_null() {
                 return Err(std::io::Error::last_os_error());
             }
             if GetLastError() != ERROR_ALREADY_EXISTS {
                 let guard = Instance(handle);
+                if crate::LAB {
+                    return Ok(Some(guard));
+                }
                 if let Some(hwnd) = legacy_editor() {
                     if !login {
                         show_legacy(hwnd);

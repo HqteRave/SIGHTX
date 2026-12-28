@@ -7,16 +7,6 @@ pub enum Api {
     Vulkan,
     OpenGl,
 }
-impl Api {
-    pub const ALL: [Self; 3] = [Self::Dx12, Self::Vulkan, Self::OpenGl];
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Dx12 => "DirectX 12",
-            Self::Vulkan => "Vulkan",
-            Self::OpenGl => "OpenGL",
-        }
-    }
-}
 // Keep the old shader as a pixel-for-pixel reference for tests only.
 // The portable application never creates a GPU device.
 #[cfg(test)]

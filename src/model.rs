@@ -28,7 +28,7 @@ pub struct Config {
     #[serde(default)]
     pub recent: Vec<Sight>,
     #[serde(default)]
-    pub api: crate::gpu::Api,
+    pub api: crate::gpu::Api, // Retained for profiles shared with 0.7.0.
     pub keys: [i32; 3],
     #[serde(default = "enabled_actions")]
     pub enabled: [bool; 3],
@@ -42,6 +42,8 @@ pub struct Config {
     pub background: usize,
     #[serde(default)]
     pub no_animations: bool,
+    #[serde(default)]
+    pub hide_sensitivity: bool,
 }
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 pub struct Sight {
@@ -115,6 +117,7 @@ impl Default for Config {
             accent: 0,
             background: 0,
             no_animations: false,
+            hide_sensitivity: false,
         }
     }
 }

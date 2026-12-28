@@ -17,14 +17,7 @@ unsafe extern "system" fn file_drop(
     _: usize,
 ) -> isize {
     if msg == crate::instance::RESTORE {
-        if IsWindowVisible(hwnd) == 0 {
-            crate::tray::remove(hwnd);
-        }
-        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
-            ShowWindow(hwnd, SW_RESTORE);
-        }
-        SetForegroundWindow(hwnd);
-        windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0);
+        crate::tray::restore(hwnd);
         return 0;
     }
     if msg != WM_DROPFILES {
@@ -130,7 +123,10 @@ fn close(
         if app.dirty {
             app.save();
         }
-        if crate::tray::hide(handle) {
+        if crate::tray::ensure_icon(handle) {
+            unsafe {
+                ShowWindow(handle, SW_HIDE);
+            }
             suspend(canvas, app);
         } else {
             app.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
@@ -204,7 +200,7 @@ impl ApplicationHandler<Instant> for Desktop {
                     .with_visible(!start_in_tray)
                     .with_active(!start_in_tray)
                     .with_drag_and_drop(false)
-                    .with_title("SIGHTX")
+                    .with_title(if crate::LAB { "SIGHTX LAB" } else { "SIGHTX" })
                     .with_position(LogicalPosition::new(32., 12.))
                     .with_inner_size(LogicalSize::new(470., 705.))
                     .with_decorations(false)
@@ -228,7 +224,7 @@ impl ApplicationHandler<Instant> for Desktop {
             None,
             Some(1024),
         ));
-        if start_in_tray && !crate::tray::hide(hwnd(&win)) {
+        if start_in_tray && !crate::tray::ensure_icon(hwnd(&win)) {
             if let Some(app) = self.studio.as_mut() {
                 app.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
             }
@@ -298,6 +294,7 @@ impl ApplicationHandler<Instant> for Desktop {
             input.events.push(event)
         }
         let ctx = &self.ctx;
+        let had_tray = self.studio.as_ref().is_some_and(|s| s.c.close_to_tray);
         let studio = self
             .studio
             .get_or_insert_with(|| Studio::new(ctx.clone(), self.session.clone(), self.smoke));
@@ -310,6 +307,14 @@ impl ApplicationHandler<Instant> for Desktop {
             studio.fonts_parked = false;
         }
         let output = ctx.run(input, |ctx| studio.update(ctx, visible));
+        if !self.smoke && had_tray != studio.c.close_to_tray {
+            if !studio.c.close_to_tray {
+                crate::tray::remove(hwnd(w));
+            } else if !crate::tray::ensure_icon(hwnd(w)) {
+                studio.status = "НЕ УДАЛОСЬ СОЗДАТЬ ЗНАЧОК В ТРЕЕ";
+                w.request_redraw();
+            }
+        }
         state.handle_platform_output(w, output.platform_output);
         let scale = output.pixels_per_point;
         let jobs = if visible {

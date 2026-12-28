@@ -100,7 +100,9 @@ impl Drop for Clipboard {
     }
 }
 pub fn copy(s: &Sight) -> Option<()> {
-    let code = encode(s)?;
+    copy_text(&encode(s)?)
+}
+pub fn copy_text(code: &str) -> Option<()> {
     let text: Vec<_> = code.encode_utf16().chain([0]).collect();
     let _clip = Clipboard::open()?;
     unsafe {

@@ -1,12 +1,13 @@
 use crate::{
     files,
-    gpu::Api,
     model::{Config, Sight},
     startup, Studio,
 };
 use egui::*;
 #[path = "effects.rs"]
 mod effects;
+#[path = "sensitivity.rs"]
+mod sensitivity;
 pub(crate) use effects::Effects;
 use effects::*;
 #[path = "catalog.rs"]
@@ -110,6 +111,7 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
         "ОЧИСТИТЬ" => "Очистить текущий эскиз. Действие можно отменить",
         "ВЕРНУТЬ НАЗАД" => "Отменить последний мазок вместе с отражениями",
         "БИБЛИОТЕКА" => "Стандартные, сохранённые и избранные прицелы",
+        "ИМПОРТ PNG" => "Выберите PNG или перетащите файл в окно",
         "ИМПОРТ JSON" => "Объединить с библиотекой. Имеющиеся рисунки сохранятся",
         "ЭКСПОРТ JSON" => "Сохранить прицелы, имена, избранное и порядок одним файлом",
         "ПРОВЕРИТЬ" => "Проверить последнюю стабильную версию на GitHub",
@@ -160,11 +162,11 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
 fn toggle(u: &Ui, x: f32, y: f32, on: bool) -> bool {
     let rect = r(x, y - 8., 30., 16.);
     let a = click(u, rect).hint(match (x as i32, y as i32) {
-        (422, 366) => "Мгновенное переключение без анимаций интерфейса и логотипа",
-        (422, 430) => {
+        (422, 213) => "Мгновенное переключение без анимаций интерфейса и логотипа",
+        (422, 279) => {
             "Запускать SIGHTX при входе в Windows. Если включён трей, окно останется скрытым"
         }
-        (_, 398) => "Крестик скроет редактор. Правый клик в трее откроет меню выхода",
+        (_, 246) => "Крестик скроет редактор. Правый клик в трее откроет меню выхода",
         (_, 522) => "Направляющие не попадут в готовый прицел",
         (_, 332) => "Включить или отключить обводку",
         (83, _) => "Включить или отключить обводку",
@@ -260,7 +262,11 @@ impl Studio {
     pub fn draw(&mut self, u: &mut Ui) {
         let extra = if self.page == 1 { 124. } else { 0. };
         let width = 470. + extra;
-        let height = [705., 698., 436., 672., 630.][self.page];
+        let height = if self.page == 5 {
+            sensitivity::height(u.ctx())
+        } else {
+            [705., 698., 436., 614., 630.][self.page]
+        };
         let color = ACCENTS[self.c.accent % ACCENTS.len()];
         u.ctx()
             .data_mut(|d| d.insert_temp(Id::new("sightx-accent"), color));
@@ -298,7 +304,15 @@ impl Studio {
         } else {
             self.logo.paint(u, color)
         }
-        text(u, 73., 31., "SIGHTX", 13., 255, Align2::LEFT_CENTER);
+        text(
+            u,
+            73.,
+            31.,
+            if crate::LAB { "SIGHTX LAB" } else { "SIGHTX" },
+            13.,
+            255,
+            Align2::LEFT_CENTER,
+        );
         text(
             u,
             73.,
@@ -308,41 +322,30 @@ impl Studio {
             170,
             Align2::LEFT_CENTER,
         );
-        led(u, &self.light, 325. + extra, 37., self.c.visible);
-        text(
-            u,
-            340. + extra,
-            41.,
-            if self.c.visible {
-                "ГОТОВО"
-            } else {
-                "ВЫКЛ"
-            },
-            9.,
-            225,
-            Align2::LEFT_CENTER,
-        );
         if button(u, r(401. + extra, 30., 22., 22.), "-", false) {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true))
         }
         if button(u, r(429. + extra, 30., 22., 22.), "X", false) {
             ctx.send_viewport_cmd(ViewportCommand::Close)
         }
-        for (i, t) in ["ПРИЦЕЛ", "РЕДАКТОР", "КЛАВИШИ", "НАСТРОЙКИ"]
-            .iter()
-            .enumerate()
-        {
-            let tab = (width - 2.) / 4.;
+        let pages: &[usize] = if self.c.hide_sensitivity {
+            &[0, 1, 2, 3]
+        } else {
+            &[0, 1, 5, 2, 3]
+        };
+        let tab = (width - 2.) / pages.len() as f32;
+        for (i, &page) in pages.iter().enumerate() {
+            let (t, hint) = match page {
+                0 => ("ПРИЦЕЛ", "Форма, цвет и предпросмотр"),
+                1 => ("РЕДАКТОР", "Рисование и симметрия"),
+                2 => ("КЛАВИШИ", "Назначения клавиш"),
+                3 => ("НАСТРОЙКИ", "Монитор, оформление и обновления"),
+                5 => ("СЕНСА", "Пересчёт чувствительности мыши"),
+                _ => unreachable!(),
+            };
             let x = 1. + tab * i as f32;
-            let a = click(u, r(x, 78., tab, 43.)).hint(
-                [
-                    "Форма, цвет и предпросмотр",
-                    "Рисование и симметрия",
-                    "Назначения клавиш",
-                    "Монитор, API, оформление и обновления",
-                ][i],
-            );
-            let on = self.page == i;
+            let a = click(u, r(x, 78., tab, 43.)).hint(hint);
+            let on = self.page == page;
             let k = slide(u, a.id.with("tab"), on as u8 as f32);
             let hover = slide(u, a.id.with("tab_hover"), a.hovered() as u8 as f32);
             panel(u, a.rect, 7 + (13. * k + 7. * hover) as u8, 28);
@@ -351,7 +354,7 @@ impl Studio {
                 x + tab * 0.5,
                 99.,
                 t,
-                9.,
+                8.,
                 if on {
                     255
                 } else if a.hovered() {
@@ -362,16 +365,15 @@ impl Studio {
                 Align2::CENTER_CENTER,
             );
             if a.clicked() {
-                self.page = i;
+                self.page = page;
                 self.listen(None);
                 ctx.request_repaint()
             }
         }
-        let tab = (width - 2.) / 4.;
         let at = slide(
             u,
             Id::new("underline"),
-            if self.page == 4 { 0. } else { self.page as f32 },
+            pages.iter().position(|p| *p == self.page).unwrap_or(0) as f32,
         );
         u.painter()
             .rect_filled(r(19. + tab * at, 119., tab - 36., 2.), 0., color);
@@ -395,6 +397,7 @@ impl Studio {
             1 => self.edit(u),
             2 => self.keys(u),
             3 => self.cfg(u),
+            5 => sensitivity::draw(u, &mut self.status),
             _ => self.library_view(u),
         }
         let y = height - if matches!(self.page, 0 | 4) { 83. } else { 57. };
@@ -404,16 +407,10 @@ impl Studio {
         } else {
             panel(u, r(1., y, width - 2., 1.), 34, 0);
         }
+        let log_y = y + if full { 28. } else { 15. };
+        led(u, &self.light, 17., log_y - 4., self.c.visible);
         if self.status != "ГОТОВО" {
-            text(
-                u,
-                17.,
-                y + if full { 28. } else { 15. },
-                self.status,
-                7.,
-                145,
-                Align2::LEFT_CENTER,
-            );
+            text(u, 32., log_y, self.status, 7., 145, Align2::LEFT_CENTER);
         }
         if self.page == 0 {
             if button(u, r(326., y + 12., 126., 32.), "БИБЛИОТЕКА", true) {
@@ -427,7 +424,11 @@ impl Studio {
             u,
             17.,
             height - 14.,
-            concat!("SIGHTX / СБОРКА ", env!("CARGO_PKG_VERSION")),
+            if crate::LAB {
+                "SIGHTX LAB / ТЕСТ"
+            } else {
+                concat!("SIGHTX / СБОРКА ", env!("CARGO_PKG_VERSION"))
+            },
             7.,
             95,
             Align2::LEFT_CENTER,
@@ -1207,6 +1208,9 @@ impl Studio {
             if control.clicked() {
                 self.listen(None);
                 self.c.enabled[i] = !self.c.enabled[i];
+                if i == 0 && !self.c.enabled[0] {
+                    self.c.visible = true;
+                }
                 self.changed();
             }
             let enabled = self.c.enabled[i];
@@ -1294,8 +1298,7 @@ impl Studio {
         )
     }
     fn cfg(&mut self, u: &mut Ui) {
-        label(u, 17., 143., "НАСТРОЙКИ ПРОГРАММЫ");
-        label(u, 17., 170., "МОНИТОР");
+        label(u, 17., 143., "МОНИТОР");
         let i = self.screen();
         let title = |j: usize, d: &crate::overlay::Display| {
             format!(
@@ -1307,7 +1310,7 @@ impl Studio {
             )
         };
         let mut selected = i;
-        u.scope_builder(UiBuilder::new().max_rect(r(17., 182., 436., 33.)), |u| {
+        u.scope_builder(UiBuilder::new().max_rect(r(17., 156., 436., 33.)), |u| {
             u.spacing_mut().interact_size.y = 32.;
             u.visuals_mut().widgets.inactive.weak_bg_fill = g(10);
             u.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1_f32, g(55));
@@ -1324,47 +1327,8 @@ impl Studio {
             self.c.display = self.screens[selected].name.clone();
             self.changed()
         }
-        label(u, 17., 235., "ФИЛЬТР ПО API ИГРЫ");
-        text(
-            u,
-            453.,
-            235.,
-            "ТОЛЬКО ПРИ СОВПАДЕНИИ",
-            7.,
-            157,
-            Align2::RIGHT_CENTER,
-        );
-        let mut api = self.c.api;
-        u.scope_builder(UiBuilder::new().max_rect(r(17.,246.,436.,32.)),|u|{
-            u.spacing_mut().interact_size.y=32.;
-            u.visuals_mut().widgets.inactive.weak_bg_fill=g(10);
-            u.visuals_mut().widgets.inactive.bg_stroke=Stroke::new(1_f32,g(55));
-            ComboBox::from_id_salt("api").width(436.).selected_text(api.label()).show_ui(u,|u|{
-                for item in Api::ALL {u.selectable_value(&mut api,item,item.label());}
-            }).response.hint("STALZONE: проверяется запущенный рендер по журналу игры.\nЕсли API неизвестен или отличается, прицел скрыт.");
-        });
-        if api != self.c.api {
-            self.c.api = api;
-            self.changed();
-        }
-        label(u, 17., 299., "ИМПОРТ ПРИЦЕЛА");
-        let area = r(17., 311., 436., 36.);
-        let a = click(u, area).hint("Выберите PNG с прозрачным фоном до 16 МиБ");
-        panel(u, area, 13, if a.hovered() { 190 } else { 64 });
-        text(
-            u,
-            235.,
-            329.,
-            "Перетащите PNG или нажмите здесь",
-            10.,
-            148,
-            Align2::CENTER_CENTER,
-        );
-        if a.clicked() {
-            self.pick_png()
-        }
-        label(u, 17., 366., "ОТКЛЮЧИТЬ ВСЕ АНИМАЦИИ");
-        if toggle(u, 422., 366., self.c.no_animations) {
+        label(u, 17., 213., "ОТКЛЮЧИТЬ ВСЕ АНИМАЦИИ");
+        if toggle(u, 422., 213., self.c.no_animations) {
             self.c.no_animations = !self.c.no_animations;
             self.schedule_save();
             self.status = if self.c.no_animations {
@@ -1375,8 +1339,8 @@ impl Studio {
             self.ctx.request_repaint();
         }
         let previous = (self.autostart, self.c.close_to_tray);
-        label(u, 17., 398., "ОСТАВЛЯТЬ ПРОГРАММУ В ТРЕЕ");
-        if toggle(u, 422., 398., self.c.close_to_tray) {
+        label(u, 17., 246., "ОСТАВЛЯТЬ ПРОГРАММУ В ТРЕЕ");
+        if toggle(u, 422., 246., self.c.close_to_tray) {
             self.c.close_to_tray = !self.c.close_to_tray;
             self.schedule_save();
             self.status = if self.c.close_to_tray {
@@ -1385,8 +1349,8 @@ impl Studio {
                 "КРЕСТИК ЗАКРОЕТ ПРОГРАММУ"
             };
         }
-        label(u, 17., 430., "ЗАПУСКАТЬ С WINDOWS");
-        if toggle(u, 422., 430., self.autostart) {
+        label(u, 17., 279., "ЗАПУСКАТЬ С WINDOWS");
+        if toggle(u, 422., 279., self.autostart) {
             match startup::set(!self.autostart) {
                 Ok(()) => {
                     self.autostart = !self.autostart;
@@ -1402,10 +1366,21 @@ impl Studio {
         if self.autostart && self.c.close_to_tray && previous != (true, true) {
             self.status = "ПРИ ВХОДЕ В WINDOWS — СРАЗУ В ТРЕЙ";
         }
-        panel(u, r(17., 451., 436., 1.), 37, 0);
-        label(u, 17., 475., "АКЦЕНТ ИНТЕРФЕЙСА");
+        label(u, 17., 312., "КАЛЬКУЛЯТОР СЕНСЫ");
+        if toggle(u, 422., 312., !self.c.hide_sensitivity) {
+            self.c.hide_sensitivity = !self.c.hide_sensitivity;
+            self.schedule_save();
+            self.status = if self.c.hide_sensitivity {
+                "СЕНСА ОТКЛЮЧЕНА"
+            } else {
+                "СЕНСА ВКЛЮЧЕНА"
+            };
+            self.ctx.request_repaint();
+        }
+        panel(u, r(17., 333., 436., 1.), 37, 0);
+        label(u, 17., 357., "АКЦЕНТ ИНТЕРФЕЙСА");
         for (i, &c) in ACCENTS.iter().enumerate() {
-            let area = r(245. + 36. * i as f32, 463., 28., 24.);
+            let area = r(245. + 36. * i as f32, 345., 28., 24.);
             let a = click(u, area).hint(
                 [
                     "Монохромный",
@@ -1436,8 +1411,12 @@ impl Studio {
                 self.status = "ЦВЕТ ИНТЕРФЕЙСА ИЗМЕНЁН";
             }
         }
-        label(u, 17., 511., "БИБЛИОТЕКА");
-        if button(u, r(187., 498., 128., 27.), "ИМПОРТ JSON", false) {
+        label(u, 17., 394., "ПРИЦЕЛ");
+        if button(u, r(325., 381., 128., 27.), "ИМПОРТ PNG", false) {
+            self.pick_png()
+        }
+        label(u, 17., 433., "БИБЛИОТЕКА");
+        if button(u, r(187., 420., 128., 27.), "ИМПОРТ JSON", false) {
             if let Some(path) = crate::picker::choose(crate::picker::Kind::OpenLibrary) {
                 self.status = match self.library.import(&path) {
                     Ok(0) => "БИБЛИОТЕКА ОБЪЕДИНЕНА",
@@ -1446,7 +1425,7 @@ impl Studio {
                 };
             }
         }
-        if button(u, r(325., 498., 128., 27.), "ЭКСПОРТ JSON", false) {
+        if button(u, r(325., 420., 128., 27.), "ЭКСПОРТ JSON", false) {
             if let Some(path) = crate::picker::choose(crate::picker::Kind::SaveLibrary) {
                 self.library.remember(&self.c.sight);
                 self.status = if path != self.path && self.library.export(&path).is_ok() {
@@ -1456,8 +1435,8 @@ impl Studio {
                 };
             }
         }
-        label(u, 17., 550., "КОД ПРИЦЕЛА");
-        if button(u, r(187., 537., 128., 27.), "КОПИРОВАТЬ", false) {
+        label(u, 17., 472., "КОД ПРИЦЕЛА");
+        if button(u, r(187., 459., 128., 27.), "КОПИРОВАТЬ", false) {
             self.status = if crate::share::copy(&self.c.sight).is_some() {
                 "КОД СКОПИРОВАН"
             } else {
@@ -1465,7 +1444,7 @@ impl Studio {
             };
             self.ctx.request_repaint();
         }
-        if button(u, r(325., 537., 128., 27.), "ВСТАВИТЬ", false) {
+        if button(u, r(325., 459., 128., 27.), "ВСТАВИТЬ", false) {
             if let Some(mut s) = crate::share::paste() {
                 if let Some(existing) = self.library.items.iter().find(|p| {
                     let mut v = s.clone();
@@ -1487,17 +1466,17 @@ impl Studio {
                 self.ctx.request_repaint();
             }
         }
-        label(u, 17., 589., "ОБНОВЛЕНИЯ");
+        label(u, 17., 511., "ОБНОВЛЕНИЯ");
         text(
             u,
             306.,
-            589.,
+            511.,
             self.updates.state,
             7.,
             163,
             Align2::RIGHT_CENTER,
         );
-        if button(u, r(325., 576., 128., 27.), "ПРОВЕРИТЬ", false) {
+        if button(u, r(325., 498., 128., 27.), "ПРОВЕРИТЬ", false) {
             self.updates.start(self.ctx.clone());
         }
         if self.library.blocked {

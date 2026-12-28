@@ -1,4 +1,5 @@
 use super::*;
+use crate::gpu::Api;
 use crate::model::MID;
 fn frame(app: &mut Studio, events: Vec<Event>) {
     let ctx = app.ctx.clone();
@@ -41,7 +42,7 @@ fn tray_setting_roundtrip_and_legacy_default() {
     app.page = 3;
     frame(&mut app, vec![]);
     for expected in [true, false] {
-        tap(&mut app, 437., 398.);
+        tap(&mut app, 437., 246.);
         assert_eq!(app.c.close_to_tray, expected);
         assert_eq!(app.autostart, startup);
         assert!(app.dirty);
@@ -99,7 +100,7 @@ fn preview_theme_and_mirror_controls() {
     assert_eq!(app.c.background, 5);
     app.page = 3;
     frame(&mut app, vec![]);
-    tap(&mut app, 294., 475.);
+    tap(&mut app, 294., 357.);
     assert_eq!(app.c.accent, 1);
     assert_eq!(app.c.sight, sight);
     app.save();
@@ -575,6 +576,17 @@ fn png_roundtrip_editor() {
 }
 
 #[test]
+fn disabling_visibility_shortcut_restores_hidden_sight() {
+    let mut app = isolated("visibility-toggle");
+    app.page = 2;
+    app.c.visible = false;
+    frame(&mut app, vec![]);
+    tap(&mut app, 25., 181.);
+    assert!(!app.c.enabled[0]);
+    assert!(app.c.visible);
+}
+
+#[test]
 fn shortcuts_rebind_conflicts_cancel_and_reload() {
     use crate::hotkey::{ALT, CTRL, ESC, SHIFT};
     let mut app = isolated("shortcuts");
@@ -732,16 +744,30 @@ fn editor_outline_zoom_and_animation_switch() {
     app.page = 3;
     frame(&mut app, vec![]);
     app.smoke = 0;
-    tap(&mut app, 438., 366.);
+    tap(&mut app, 438., 213.);
     frame(&mut app, vec![]);
     assert!(app.c.no_animations);
     assert_eq!(app.ctx.style().animation_time, 0.);
     assert!(!app.ctx.style().visuals.text_cursor.blink);
     app.save();
     assert!(files::read(&path).unwrap().no_animations);
-    tap(&mut app, 438., 366.);
+    tap(&mut app, 438., 213.);
     frame(&mut app, vec![]);
     assert!(!app.c.no_animations && app.ctx.style().animation_time > 0.);
+    assert!(!app.c.hide_sensitivity);
+    tap(&mut app, 438., 312.);
+    frame(&mut app, vec![]);
+    app.save();
+    assert!(files::read(&path).unwrap().hide_sensitivity);
+    tap(&mut app, 270., 99.);
+    assert_eq!(app.page, 2);
+    tap(&mut app, 410., 99.);
+    assert_eq!(app.page, 3);
+    tap(&mut app, 438., 312.);
+    frame(&mut app, vec![]);
+    assert!(!app.c.hide_sensitivity);
+    tap(&mut app, 235., 99.);
+    assert_eq!(app.page, 5);
 }
 #[test]
 fn lab_edge_color_and_alpha() {
@@ -1016,4 +1042,35 @@ fn damaged_settings_are_preserved_on_next_save() {
         .to_string_lossy()
         .starts_with("session.corrupt-")
         && std::fs::read(e.path()).unwrap() == b"{broken"));
+}
+
+#[test]
+fn legacy_mode_is_ignored_and_sight_starts_visible() {
+    let dir = PathBuf::from("target/test-profiles/game-modes");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("session.json");
+    let mut legacy = serde_json::to_value(Config::default()).unwrap();
+    legacy["game_mode"] = "Stalzone".into();
+    legacy["visible"] = false.into();
+    legacy["api"] = "Vulkan".into();
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut app = Studio::new(Context::default(), path.clone(), true);
+    let before = app.c.sight.clone();
+    frame(&mut app, vec![]);
+    assert!(app.c.visible);
+    tap(&mut app, 420., 99.);
+    assert_eq!(app.page, 3);
+    app.save();
+    let saved = files::read(&path).unwrap();
+    assert!(saved.visible);
+    assert_eq!(saved.sight, before);
+    assert_eq!(saved.api, Api::Vulkan);
+    assert!(serde_json::to_value(saved)
+        .unwrap()
+        .get("game_mode")
+        .is_none());
+    for (x, page) in [(232., 5), (329., 2), (141., 1), (54., 0)] {
+        tap(&mut app, x, 99.);
+        assert_eq!(app.page, page);
+    }
 }

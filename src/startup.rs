@@ -1,3 +1,4 @@
+const ENTRY: &str = if crate::LAB { "SIGHTX-Lab" } else { "SIGHTX" };
 use std::io;
 use winreg::{enums::*, RegKey};
 const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -20,13 +21,13 @@ pub fn enabled(upgrade: bool) -> io::Result<bool> {
 
 fn read_at(path: &str, upgrade: bool) -> io::Result<bool> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
-    let value: io::Result<String> = user.open_subkey(path).and_then(|k| k.get_value("SIGHTX"));
+    let value: io::Result<String> = user.open_subkey(path).and_then(|k| k.get_value(ENTRY));
     match value {
         // Older builds registered just the quoted path. Never claim a different EXE.
         Ok(s) if s.eq_ignore_ascii_case(&executable()?) => {
             if upgrade {
                 user.open_subkey_with_flags(path, KEY_SET_VALUE)?
-                    .set_value("SIGHTX", &command()?)?;
+                    .set_value(ENTRY, &command()?)?;
             }
             Ok(true)
         }
@@ -42,10 +43,10 @@ fn write_at(path: &str, on: bool) -> io::Result<()> {
     let user = RegKey::predef(HKEY_CURRENT_USER);
     if on {
         let (k, _) = user.create_subkey(path)?;
-        k.set_value("SIGHTX", &command()?)?
+        k.set_value(ENTRY, &command()?)?
     } else if read_at(path, false)? {
         user.open_subkey_with_flags(path, KEY_SET_VALUE)?
-            .delete_value("SIGHTX")?
+            .delete_value(ENTRY)?
     }
     if read_at(path, false)? != on {
         return Err(io::Error::other("Startup state mismatch"));
@@ -68,31 +69,27 @@ mod tests {
         assert!(!read_at(&path, false).unwrap());
         write_at(&path, true).unwrap();
         let user = RegKey::predef(HKEY_CURRENT_USER);
-        let actual: String = user
-            .open_subkey(&path)
-            .unwrap()
-            .get_value("SIGHTX")
-            .unwrap();
+        let actual: String = user.open_subkey(&path).unwrap().get_value(ENTRY).unwrap();
         assert_eq!(actual, command().unwrap());
         write_at(&path, false).unwrap();
         assert!(!read_at(&path, false).unwrap());
         let key = user.open_subkey_with_flags(&path, KEY_ALL_ACCESS).unwrap();
-        key.set_value("SIGHTX", &executable().unwrap()).unwrap();
+        key.set_value(ENTRY, &executable().unwrap()).unwrap();
         assert!(read_at(&path, false).unwrap());
         assert_eq!(
-            key.get_value::<String, _>("SIGHTX").unwrap(),
+            key.get_value::<String, _>(ENTRY).unwrap(),
             executable().unwrap()
         );
         assert!(read_at(&path, true).unwrap());
         assert_eq!(
-            key.get_value::<String, _>("SIGHTX").unwrap(),
+            key.get_value::<String, _>(ENTRY).unwrap(),
             format!("{} --autostart", executable().unwrap())
         );
         let other = r#""C:\Other\SIGHTX.exe""#;
-        key.set_value("SIGHTX", &other).unwrap();
+        key.set_value(ENTRY, &other).unwrap();
         assert!(!read_at(&path, true).unwrap());
         write_at(&path, false).unwrap();
-        assert_eq!(key.get_value::<String, _>("SIGHTX").unwrap(), other);
+        assert_eq!(key.get_value::<String, _>(ENTRY).unwrap(), other);
         drop(key);
         user.delete_subkey(&path).unwrap();
     }

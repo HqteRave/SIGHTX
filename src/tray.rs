@@ -6,7 +6,7 @@ use windows_sys::Win32::{
         HiDpi::GetDpiForWindow,
         Shell::{
             DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass, Shell_NotifyIconW, NIF_ICON,
-            NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+            NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
         },
         WindowsAndMessaging::*,
     },
@@ -22,14 +22,18 @@ fn notify(hwnd: HWND, action: u32) -> bool {
         data.cbSize = std::mem::size_of_val(&data) as u32;
         data.hWnd = hwnd;
         data.uID = 1;
-        if action == NIM_ADD {
+        if action != NIM_DELETE {
             data.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
             data.uCallbackMessage = CALLBACK;
             data.hIcon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
             if data.hIcon.is_null() {
                 return false;
             }
-            for (dst, ch) in data.szTip.iter_mut().zip("SIGHTX".encode_utf16()) {
+            for (dst, ch) in data
+                .szTip
+                .iter_mut()
+                .zip((if crate::LAB { "SIGHTX LAB" } else { "SIGHTX" }).encode_utf16())
+            {
                 *dst = ch;
             }
         }
@@ -37,17 +41,16 @@ fn notify(hwnd: HWND, action: u32) -> bool {
     }
 }
 
-pub fn hide(hwnd: HWND) -> bool {
+pub fn ensure_icon(hwnd: HWND) -> bool {
     unsafe {
         let restart = RegisterWindowMessageW(windows_sys::w!("TaskbarCreated"));
         if restart == 0 || SetWindowSubclass(hwnd, Some(callback), 2, restart as usize) == 0 {
             return false;
         }
-        if !notify(hwnd, NIM_ADD) {
+        if !notify(hwnd, NIM_MODIFY) && !notify(hwnd, NIM_ADD) {
             RemoveWindowSubclass(hwnd, Some(callback), 2);
             return false;
         }
-        ShowWindow(hwnd, SW_HIDE);
         true
     }
 }
@@ -59,10 +62,11 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
-fn restore(hwnd: HWND) {
-    remove(hwnd);
+pub fn restore(hwnd: HWND) {
     unsafe {
-        ShowWindow(hwnd, SW_RESTORE);
+        if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
         SetForegroundWindow(hwnd);
         windows_sys::Win32::Graphics::Gdi::InvalidateRect(hwnd, std::ptr::null(), 0);
     }
@@ -247,6 +251,8 @@ unsafe extern "system" fn callback(
         match action {
             OPEN => restore(hwnd),
             EXIT => {
+                // A close request on a visible editor would send it back to the tray.
+                ShowWindow(hwnd, SW_HIDE);
                 PostMessageW(hwnd, WM_CLOSE, 0, 0);
             }
             _ => (),
@@ -255,6 +261,7 @@ unsafe extern "system" fn callback(
     }
     if msg == restart as u32 && !notify(hwnd, NIM_ADD) {
         // Explorer restarted. Never leave the user without a way back.
+        remove(hwnd);
         restore(hwnd);
     } else if msg == WM_NCDESTROY {
         remove(hwnd);

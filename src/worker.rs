@@ -73,7 +73,6 @@ impl Worker {
                 ctx.request_repaint();
             };
             let mut ov = Overlay::new();
-            let mut foreground = crate::foreground::Foreground::default();
             let mut displays = overlay::displays();
             let mut refresh = Instant::now();
             let mut redraw = true;
@@ -156,17 +155,10 @@ impl Worker {
                     }
                 }
                 held = pressed;
-                let matches = c.visible && foreground.matches(c.api);
                 #[cfg(not(test))]
                 let probe = false;
-                let needed = probe || (matches && c.visible);
-                if active && (!matches || !c.visible) {
-                    ov.show(false);
-                    active = false;
-                }
-                // Windows retains the layered bitmap when hidden. Focus changes
-                // and ADS need only toggle visibility, without redrawing the image.
-                if redraw && needed {
+                // The overlay belongs to the selected monitor, regardless of focus.
+                if redraw && (probe || c.visible) {
                     let image = c.sight.render();
                     ok = displays
                         .iter()
@@ -186,17 +178,15 @@ impl Worker {
                     redraw = false;
                 }
                 let aiming = hide && !listening;
-                let show = ok && c.visible && matches && ov.ads(aiming);
+                let show = ok && c.visible && ov.ads(aiming);
                 if active != show {
                     ov.show(show);
                     active = show
                 }
                 // UI commands wake the overlay immediately. With no shortcuts
                 // the timeout only serves the Win32 message queue.
-                let timeout = if listening || (matches && c.enabled.contains(&true)) {
+                let timeout = if listening || (c.visible && c.enabled.contains(&true)) {
                     12
-                } else if active {
-                    20
                 } else if c.enabled[0] || c.enabled[2] {
                     24
                 } else {

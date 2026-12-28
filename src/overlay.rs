@@ -135,6 +135,7 @@ impl Overlay {
         }
     }
     pub fn update(&mut self, img: &image::RgbaImage, d: &Display) -> bool {
+        let (cx, cy) = (d.x + d.w / 2, d.y + d.h / 2);
         unsafe {
             assert_eq!(img.dimensions(), (N, N));
             let buf = std::slice::from_raw_parts_mut(self.bits, (N * N * 4) as usize);
@@ -145,8 +146,8 @@ impl Overlay {
             }
             let (x, y) = margins(img);
             let dst = POINT {
-                x: d.x + d.w / 2 - (N / 2) as i32 + x,
-                y: d.y + d.h / 2 - (N / 2) as i32 + y,
+                x: cx - (N / 2) as i32 + x,
+                y: cy - (N / 2) as i32 + y,
             };
             let size = SIZE {
                 cx: N as i32 - 2 * x,

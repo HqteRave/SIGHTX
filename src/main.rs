@@ -2,7 +2,6 @@
 mod desktop;
 mod editor;
 mod files;
-mod foreground;
 mod gpu;
 mod hotkey;
 mod instance;
@@ -22,6 +21,7 @@ use egui::*;
 use model::Config;
 use std::{fs, path::PathBuf, sync::mpsc::Receiver};
 use worker::{Cmd, Notice, Worker};
+const LAB: bool = cfg!(feature = "lab");
 struct Studio {
     ctx: Context,
     c: Config,
@@ -100,7 +100,7 @@ impl Studio {
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
         let mut status = "ГОТОВО";
         let mut preserve_session = false;
-        let c = if path.try_exists().unwrap_or(true) {
+        let mut c = if path.try_exists().unwrap_or(true) {
             files::read(&path).unwrap_or_else(|_| {
                 preserve_session = true;
                 status = "ОШИБКА ЧТЕНИЯ НАСТРОЕК";
@@ -109,6 +109,8 @@ impl Studio {
         } else {
             Config::default()
         };
+        // A manual hide is temporary. Every new session starts with the sight visible.
+        c.visible = true;
         let icons = ui::icons(&ctx, &c);
         let mut library = library::Library::load(path.with_file_name("library.json"));
         for s in c.recent.iter().rev() {
@@ -364,6 +366,8 @@ impl Studio {
             match note {
                 #[cfg(test)]
                 Notice::Pixels(..) => (),
+                // Ignore toggle events queued before the shortcut was disabled.
+                Notice::Visible(_) if !self.c.enabled[0] => continue,
                 Notice::Visible(on) => {
                     self.c.visible = on;
                     self.schedule_save();
@@ -483,6 +487,8 @@ impl Studio {
                     ),
                 );
                 if self.page == 3 {
+                    self.page = 5;
+                } else if self.page == 5 {
                     self.open_library(0)
                 } else if self.page == 4 {
                     ctx.send_viewport_cmd(ViewportCommand::Close)
@@ -532,7 +538,7 @@ fn main() {
     let smoke = std::env::args().any(|a| a == "--smoke" || a == "--measure");
     let dir = local_storage()
         .expect("Local AppData unavailable")
-        .join("SIGHTX")
+        .join(if LAB { "SIGHTX-Lab" } else { "SIGHTX" })
         .join(if smoke { "test-data" } else { "" });
     fs::create_dir_all(&dir).unwrap();
     let session = dir.join("session.json");
@@ -548,7 +554,7 @@ fn main() {
             }
         }
     };
-    if !smoke && !session.exists() {
+    if !smoke && !LAB && !session.exists() {
         if let Some(old) = std::env::current_exe().ok().and_then(|p| {
             let dir = p.parent()?;
             let local = dir.join("data/session.json");
