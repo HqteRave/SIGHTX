@@ -5,7 +5,7 @@ use std::{
 };
 use windows_sys::{w, Win32::Networking::WinHttp::*};
 mod install;
-pub use install::{Package, Restart};
+pub use install::{cleanup_previous, Package, Restart};
 #[derive(Default)]
 pub struct Updates {
     pub newer: Option<String>,

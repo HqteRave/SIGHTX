@@ -348,7 +348,10 @@ impl ApplicationHandler<Instant> for Desktop {
         if visible {
             self.canvas.present(hwnd(w));
             if let Some(tag) = self.notes.take() {
-                std::thread::spawn(move || crate::updates::open_release(&tag));
+                std::thread::spawn(move || {
+                    crate::updates::cleanup_previous();
+                    crate::updates::open_release(&tag);
+                });
             }
         }
         if let Some(package) = studio.updates.take_package() {

@@ -213,6 +213,7 @@ impl Restart {
         match Command::new(&self.exe)
             .arg("--sightx-updated")
             .arg(&self.tag)
+            .arg(env!("CARGO_PKG_VERSION"))
             .spawn()
         {
             Ok(_) => Ok(()),
@@ -228,9 +229,135 @@ impl Restart {
     }
 }
 
+// Derive the backup path locally. Never accept a file path from the command line.
+fn parent_pid() -> Option<u32> {
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+        System::Diagnostics::ToolHelp::*,
+    };
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of_val(&entry) as u32;
+        let mut found = None;
+        let mut ok = Process32FirstW(snapshot, &mut entry);
+        while ok != 0 {
+            if entry.th32ProcessID == std::process::id() {
+                found = Some(entry.th32ParentProcessID);
+                break;
+            }
+            ok = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+        found.filter(|pid| *pid != 0)
+    }
+}
+
+fn previous_exe(exe: &Path, pid: u32, old: Option<&str>) -> Option<PathBuf> {
+    let current = version(env!("CARGO_PKG_VERSION")).ok()?;
+    let candidate = |v: &str| {
+        let [a, b, c] = version(v).ok()?;
+        if [a, b, c] >= current || v != format!("{a}.{b}.{c}") {
+            return None;
+        }
+        Some(exe.with_extension(format!("v{v}-{pid}.bak")))
+    };
+    if let Some(v) = old {
+        return candidate(v);
+    }
+    // Older updaters did not pass their version. Require a unique match.
+    let suffix = format!("-{pid}.bak");
+    let mut matches = fs::read_dir(exe.parent()?)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let name = path.file_name()?.to_str()?.strip_suffix(&suffix)?;
+            let (_, v) = name.rsplit_once(".v")?;
+            (candidate(v)? == path).then_some(path)
+        });
+    let path = matches.next()?;
+    matches.next().is_none().then_some(path)
+}
+
+pub fn cleanup_previous() {
+    let (Ok(exe), Some(pid)) = (std::env::current_exe(), parent_pid()) else {
+        return;
+    };
+    let arg = std::env::args_os().nth(3);
+    let Some(path) = previous_exe(&exe, pid, arg.as_ref().map(|s| s.to_str().unwrap_or(""))) else {
+        return;
+    };
+    remove_backup(&path);
+}
+
+fn remove_backup(path: &Path) {
+    // The previous process or a scanner can still have the image mapped.
+    for delay in [0, 80, 200, 500, 1000, 2000] {
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        if !fs::symlink_metadata(path).is_ok_and(|m| m.is_file()) {
+            return;
+        }
+        let mut header = [0; 2];
+        if fs::File::open(path)
+            .and_then(|mut f| f.read_exact(&mut header))
+            .is_ok()
+        {
+            if header != *b"MZ" || fs::remove_file(path).is_ok() {
+                return;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cleanup_targets_only_the_previous_executable() {
+        let dir =
+            PathBuf::from("target/test-profiles").join(format!("cleanup-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("my.app.exe");
+        let backup = dir.join("my.app.v0.8.99-321.bak");
+        let other = dir.join("my.app.v0.8.99-322.bak");
+        fs::write(&other, b"MZother").unwrap();
+        fs::write(&backup, b"personal").unwrap();
+        assert_eq!(previous_exe(&exe, 321, None), Some(backup.clone()));
+        assert_eq!(
+            previous_exe(&exe, 321, Some("0.8.99")),
+            Some(backup.clone())
+        );
+        for v in ["../other", "0.9.0", "v0.8.99", "0.8.99-322.bak"] {
+            assert!(previous_exe(&exe, 321, Some(v)).is_none());
+        }
+        remove_backup(&backup);
+        assert_eq!(fs::read(&backup).unwrap(), b"personal");
+        fs::write(&backup, b"MZold").unwrap();
+        remove_backup(&backup);
+        assert!(!backup.exists());
+        assert_eq!(fs::read(&other).unwrap(), b"MZother");
+    }
+    #[test]
+    fn failed_launch_restores_previous_file() {
+        let dir =
+            PathBuf::from("target/test-profiles").join(format!("rollback-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("bad.exe");
+        let backup = dir.join("old.bak");
+        fs::write(&exe, b"invalid replacement").unwrap();
+        fs::write(&backup, b"original test placeholder").unwrap();
+        let restart = Restart {
+            exe: exe.clone(),
+            backup,
+            tag: "v1.0.0".into(),
+        };
+        assert!(restart.launch().is_err());
+        assert_eq!(fs::read(exe).unwrap(), b"original test placeholder");
+    }
     #[test]
     fn only_pinned_release_assets() {
         let mut item = serde_json::json!({"tag_name":"v1.2.3","draft":false,"prerelease":false,
