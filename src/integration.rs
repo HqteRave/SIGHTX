@@ -800,6 +800,13 @@ fn release_showcase() {
     app.smoke = 0;
     let mut canvas = crate::paint::Canvas::default();
     let mut draw = |t, events: Vec<Event>, file: &str| {
+        if file == "progress.png" {
+            app.updates.newer = Some(concat!("v", env!("CARGO_PKG_VERSION")).into());
+            app.updates.progress = Some(68);
+        } else {
+            app.updates.newer = None;
+            app.updates.progress = None;
+        }
         let (w, h) = match app.page {
             1 => (594, 698),
             4 => (470, 630),
@@ -851,7 +858,7 @@ fn release_showcase() {
     };
     draw(0., vec![], "");
     draw(0.44, vec![], "intro.png");
-    draw(0.55, vec![], "");
+    draw(0.55, vec![], "progress.png");
     draw(0.7, click(370., 524.), "");
     draw(0.98, vec![], "edge.png");
     draw(1.1, click(302., 582.), "");
@@ -897,6 +904,14 @@ fn release_showcase() {
     }
     draw(4.5, vec![Event::PointerGone], "");
     draw(4.8, vec![], "large.png");
+    draw(5., click(52., 622.), "");
+    draw(5.1, click(315., 622.), "");
+    draw(5.4, vec![Event::PointerGone], "dot-editor.png");
+
+    draw(5.75, click(78., 621.), "");
+    draw(5.9, click(297., 439.), "");
+    draw(6.2, vec![Event::PointerGone], "colors.png");
+
     assert!(app.draft.zoom > 1.);
     assert_eq!(app.draft.image.width(), 64);
 }
@@ -1073,4 +1088,54 @@ fn legacy_mode_is_ignored_and_sight_starts_visible() {
         tap(&mut app, x, 99.);
         assert_eq!(app.page, page);
     }
+}
+
+#[test]
+fn brush_and_dot_editor() {
+    let mut app = isolated("brush-colors");
+    app.page = 1;
+    frame(&mut app, vec![]);
+    tap(&mut app, 52., 621.);
+    tap(&mut app, 312., 621.);
+    tap(&mut app, 448., 621.);
+    let cyan = image::Rgba([54, 231, 255, 255]);
+    assert_eq!(app.draft.image[(10, 10)], cyan);
+    tap(&mut app, 520., 340.);
+    assert_eq!(app.c.preset, "dot");
+    assert_eq!(app.c.thick, 9);
+    tap(&mut app, 310., 410.);
+    assert_eq!(app.c.thick, 16);
+    assert_eq!(app.c.render()[(MID, MID)], cyan);
+    probe(&app);
+    tap(&mut app, 159., 97.);
+    tap(&mut app, 78., 621.);
+    tap(&mut app, 51., 193.);
+    let red = image::Rgba([255, 69, 69, 255]);
+    assert_eq!(app.draft.image[(1, 1)], red);
+    assert_eq!(app.draft.image[(10, 10)], cyan);
+    tap(&mut app, 215., 621.);
+    assert!(app.palette.is_some());
+    tap(&mut app, 129., 472.);
+    tap(&mut app, 320., 580.);
+    assert!(app.palette.is_none());
+    assert_ne!(app.draft.ink(&app.c.sight), red);
+    assert_eq!(app.c.rgb(), cyan);
+    let expected = app.draft.image.clone();
+    let mut png = std::io::Cursor::new(Vec::new());
+    app.draft
+        .export(&app.c.sight)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    assert_eq!(
+        image::load_from_memory(png.get_ref()).unwrap().into_rgba8(),
+        expected
+    );
+    tap(&mut app, 522., 340.);
+    assert_eq!(app.c.preset, "matrix");
+    assert_eq!(app.c.render()[(MID - 9, MID - 9)], red);
+    assert_eq!(app.c.render()[(MID, MID)], cyan);
+    app.save();
+    let restored = files::read(&app.path).unwrap();
+    assert_eq!(crate::editor::Draft::open(restored.sight).image, expected);
+    probe(&app);
 }

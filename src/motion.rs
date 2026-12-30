@@ -7,6 +7,9 @@ const STILL: u64 = 10;
 const ASSEMBLY: u64 = 11;
 const SMALL: u64 = 20;
 const LARGE: u64 = 50;
+pub fn is_pose(id: u64) -> bool {
+    matches!(id,SMALL..=40|LARGE..=70)
+}
 pub fn pixels(id: u64) -> Option<([usize; 2], &'static [[u8; 4]])> {
     let idle = include_bytes!(concat!(env!("OUT_DIR"), "/idle.rgba"));
     let (bytes, side, frame): (&[u8], usize, usize) = match id {

@@ -1,6 +1,7 @@
 use super::*;
 
 pub(crate) struct Palette {
+    pub(super) brush: bool,
     h: f32,
     s: f32,
     v: f32,
@@ -71,6 +72,7 @@ impl Palette {
             })
             .collect();
         Self {
+            brush: false,
             h,
             s,
             v,
@@ -94,7 +96,9 @@ impl Studio {
             u,
             17.,
             332.,
-            if self.fx.edge_color {
+            if p.brush {
+                "ЦВЕТ КИСТИ"
+            } else if self.fx.edge_color {
                 "02 / ОБВОДКА"
             } else {
                 "02 / ПАЛИТРА"
@@ -173,7 +177,9 @@ impl Studio {
             text(u, 453., y, &val.to_string(), 8., 220, Align2::RIGHT_CENTER);
         }
         panel(u, r(319., 488., 134., 46.), 9, 66);
-        let [a, b, c, _] = if self.fx.edge_color {
+        let [a, b, c, _] = if p.brush {
+            self.draft.ink(&self.c.sight).0
+        } else if self.fx.edge_color {
             let [_, r, g, b, _] = self.c.edge;
             [r, g, b, 255]
         } else {
@@ -189,7 +195,7 @@ impl Studio {
         if valid.is_none() {
             label(u, 17., 551., "Введите 6 символов HEX");
         }
-        if changed && valid.is_some() {
+        if !p.brush && changed && valid.is_some() {
             let mut preview = self.c.sight.clone();
             if self.fx.edge_color {
                 preview.edge[1..4].copy_from_slice(&[red, green, blue]);
@@ -198,19 +204,26 @@ impl Studio {
                 preview.color = format!("#{red:02x}{green:02x}{blue:02x}");
                 preview.tint = matches!(preview.preset.as_str(), "png" | "matrix");
             }
-            self.preview.set(
-                ColorImage::from_rgba_unmultiplied(
-                    crate::model::TEXTURE_SIZE,
-                    preview.render().as_raw(),
-                ),
-                TextureOptions::NEAREST,
-            );
+            self.preview
+                .set(super::preview_image(&preview), TextureOptions::NEAREST);
             self.ctx.request_repaint();
         }
         let cancel = button(u, r(17., 570., 211., 35.), "ОТМЕНА", false)
             || u.input(|i| i.key_pressed(Key::Escape));
         let apply = button(u, r(240., 570., 213., 35.), "ПРИМЕНИТЬ", valid.is_some())
             || u.input(|i| i.key_pressed(Key::Enter));
+        if p.brush {
+            if !cancel {
+                if apply && valid.is_some() {
+                    self.draft.brush = Some(image::Rgba([red, green, blue, 255]));
+                } else {
+                    self.palette = Some(p);
+                    return;
+                }
+            }
+            self.ctx.request_repaint();
+            return;
+        }
         if cancel {
             self.fx.edge_color = false;
             self.refresh_preview();

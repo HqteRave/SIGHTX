@@ -5,6 +5,33 @@ pub const N: u32 = 2 * (30 + 18 + 4) + 1;
 pub const MID: u32 = N / 2;
 pub const TEXTURE_SIZE: [usize; 2] = [N as usize; 2];
 pub const GRID: usize = 20;
+pub const MAX_DOT: i32 = 32;
+
+// Coordinates relative to the center pixel. Even diameters straddle the
+// two central pixels, matching the existing crosshair alignment.
+pub fn dot_coverage(x: i32, y: i32, diameter: i32) -> u8 {
+    let parity = 1 - diameter % 2;
+    let (x, y) = ((2 * x + parity).abs(), (2 * y + parity).abs());
+    let r2 = diameter * diameter;
+    if (x + 1).pow(2) + (y + 1).pow(2) <= r2 {
+        return 255;
+    }
+    if (x - 1).max(0).pow(2) + (y - 1).max(0).pow(2) >= r2 {
+        return 0;
+    }
+    if diameter == 1 {
+        return 255;
+    }
+    // Only boundary pixels need subpixel sampling.
+    let mut hits = 0;
+    for i in 0..8 {
+        let dx2 = (x * 8 + 2 * i - 7).pow(2);
+        for j in 0..8 {
+            hits += i32::from(dx2 + (y * 8 + 2 * j - 7).pow(2) <= 64 * r2);
+        }
+    }
+    ((hits * 255 + 32) / 64) as u8
+}
 // Ignore transparent canvas margins, including those in previously saved PNGs.
 pub fn ink_bounds(bytes: &[u8], width: u32) -> Option<(u32, u32, u32, u32)> {
     let (mut left, mut top, mut right, mut bottom) = (width, u32::MAX, 0, 0);
@@ -251,7 +278,7 @@ impl Sight {
     }
     pub fn valid(&self) -> bool {
         (self.min_size()..=self.max_size()).contains(&self.size)
-            && (1..=8).contains(&self.thick)
+            && (1..=if self.preset == "dot" { MAX_DOT } else { 8 }).contains(&self.thick)
             && (0..=18).contains(&self.gap)
             && (10..=100).contains(&self.alpha)
             && (1..=4).contains(&self.edge[0])
@@ -288,7 +315,38 @@ impl Sight {
         major == 0 || 4 * minor * minor + (2 * major - 1).pow(2) <= 4 * radius * radius
     }
     pub fn needs_pixel_outline(&self) -> bool {
-        self.outline && self.preset != "circle"
+        self.outline && !matches!(self.preset.as_str(), "circle" | "dot")
+    }
+    fn round_dot(&self, fill: Rgba<u8>) -> RgbaImage {
+        let mut im = RgbaImage::new(N, N);
+        let outer = self.thick
+            + if self.outline {
+                2 * self.edge[0] as i32
+            } else {
+                0
+            };
+        let edge = self.edge_color(255);
+        let range = -outer / 2..(outer + 1) / 2;
+        for y in range.clone() {
+            for x in range.clone() {
+                let a = dot_coverage(x, y, self.thick) as u32;
+                let border = if outer > self.thick {
+                    ((dot_coverage(x, y, outer) as u32 - a) * edge[3] as u32 + 127) / 255
+                } else {
+                    0
+                };
+                let alpha = a + border;
+                if alpha == 0 {
+                    continue;
+                }
+                let channel = |i: usize| {
+                    ((fill[i] as u32 * a + edge[i] as u32 * border + alpha / 2) / alpha) as u8
+                };
+                im[((MID as i32 + x) as u32, (MID as i32 + y) as u32)] =
+                    Rgba([channel(0), channel(1), channel(2), alpha as u8]);
+            }
+        }
+        im
     }
     fn ring(&self, color: Rgba<u8>) -> RgbaImage {
         let outer = self.size;
@@ -365,6 +423,9 @@ impl Sight {
             return out;
         }
         let color = self.rgb();
+        if self.preset == "dot" {
+            return self.round_dot(color);
+        }
         if self.preset == "circle" {
             return self.ring(color);
         }
@@ -420,13 +481,8 @@ impl Sight {
             let (x, y) = (x as i32 - MID as i32, y as i32 - MID as i32);
             let line = |v: i32| (-t / 2..(t + 1) / 2).contains(&v);
             let center = line(x) && line(y);
-            let hit = match self.preset.as_str() {
-                "dot" => center,
-                _ => {
-                    let arm = |v: i32| (g + 1..=g + s).contains(&v.abs()) || g == 0 && v == 0;
-                    line(x) && arm(y) || line(y) && arm(x) || self.dot && center
-                }
-            };
+            let arm = |v: i32| (g + 1..=g + s).contains(&v.abs()) || g == 0 && v == 0;
+            let hit = line(x) && arm(y) || line(y) && arm(x) || self.dot && center;
             if hit {
                 color
             } else {

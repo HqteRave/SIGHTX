@@ -137,7 +137,7 @@ impl Studio {
             worker: Worker::start(ctx.clone(), c.clone()),
             screens: overlay::displays(),
             save_at: None,
-            draft: editor::Sketches::new(if c.preset == "custom" {
+            draft: editor::Sketches::new(if matches!(c.preset.as_str(), "custom" | "matrix") {
                 editor::Draft::open(c.sight.clone())
             } else {
                 editor::Draft::blank()
@@ -180,13 +180,8 @@ impl Studio {
     fn refresh_preview(&mut self) {
         self.palette = None;
         self.fx.edge_color = false;
-        self.preview.set(
-            ColorImage::from_rgba_unmultiplied(
-                crate::model::TEXTURE_SIZE,
-                self.c.render().as_raw(),
-            ),
-            TextureOptions::NEAREST,
-        );
+        self.preview
+            .set(ui::preview_image(&self.c.sight), TextureOptions::NEAREST);
     }
     fn changed(&mut self) {
         self.refresh_preview();
@@ -228,6 +223,40 @@ impl Studio {
         } else {
             self.status = "ОШИБКА ЗАПИСИ"
         }
+    }
+    fn install_update(
+        &mut self,
+        package: updates::Package,
+    ) -> Result<updates::Restart, &'static str> {
+        if self.pending.is_some() || self.preserve_session || self.library.blocked {
+            return Err("ПРОВЕРЬТЕ СОХРАНЕНИЕ");
+        }
+        self.dirty = true;
+        self.save();
+        if self.dirty {
+            return Err("ОШИБКА СОХРАНЕНИЯ");
+        }
+        for draft in &self.draft.entries {
+            if let Some(mut drawing) = draft.result(&self.c.sight) {
+                if draft.source.as_ref() == Some(&drawing) || drawing.is_standard() {
+                    continue;
+                }
+                drawing.copy_id = 0;
+                if self.library.items.iter().any(|item| {
+                    let mut saved = item.sight.clone();
+                    saved.copy_id = 0;
+                    saved == drawing
+                }) {
+                    continue;
+                }
+                if !drawing.valid() {
+                    return Err("ПРОВЕРЬТЕ ЭСКИЗ");
+                }
+                self.library.duplicate(drawing, "эскиза");
+            }
+        }
+        self.library.flush().map_err(|_| "ОШИБКА СОХРАНЕНИЯ")?;
+        package.install()
     }
     fn delete_sight(&mut self, index: usize) {
         let removed = self.library.remove(index);
@@ -286,7 +315,7 @@ impl Studio {
         self.ctx.request_repaint();
     }
     fn use_sight(&mut self, sight: model::Sight) {
-        if sight.preset == "custom" {
+        if matches!(sight.preset.as_str(), "custom" | "matrix") {
             self.draft.open(sight.clone());
         }
         self.apply_sight(sight);
@@ -576,7 +605,17 @@ fn main() {
     std::panic::set_hook(Box::new(move |e| {
         let _ = fs::write(&panic_log, e.to_string());
     }));
-    if let Err(e) = desktop::run(session, smoke) {
-        let _ = fs::write(log, e.to_string());
+    let result = desktop::run(session, smoke);
+    drop(_instance);
+    match result {
+        Ok(Some(restart)) => {
+            if let Err(e) = restart.launch() {
+                let _ = fs::write(log, e.to_string());
+            }
+        }
+        Ok(None) => {}
+        Err(e) => {
+            let _ = fs::write(log, e.to_string());
+        }
     }
 }

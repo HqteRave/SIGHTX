@@ -74,6 +74,9 @@ impl Worker {
             };
             let mut ov = Overlay::new();
             let mut displays = overlay::displays();
+            // WM_DISPLAYCHANGE handles normal changes immediately. Enumerate
+            // infrequently as a fallback for drivers that miss the notification.
+            const DISPLAY_POLL: Duration = Duration::from_secs(15);
             let mut refresh = Instant::now();
             let mut redraw = true;
             let mut listening = false;
@@ -89,7 +92,7 @@ impl Worker {
                     let mut msg = std::mem::zeroed();
                     while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                         if msg.message == WM_DISPLAYCHANGE {
-                            refresh = Instant::now() - Duration::from_secs(3)
+                            refresh = Instant::now() - DISPLAY_POLL
                         }
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
@@ -122,7 +125,7 @@ impl Worker {
                         }
                     }
                 }
-                if refresh.elapsed() >= Duration::from_secs(2) {
+                if refresh.elapsed() >= DISPLAY_POLL {
                     refresh = Instant::now();
                     let next = overlay::displays();
                     if displays != next {

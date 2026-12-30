@@ -106,18 +106,31 @@ pub struct Canvas {
     pixels: FrameBuffer,
     width: usize,
     height: usize,
-    last_frame: Option<u64>,
+    last_frame: Option<(u64, Option<u64>)>,
 }
 // egui can request several repaints for a single input. Keep only a fingerprint
 // of the geometry and reuse the DIB until geometry or texture contents change.
-fn fingerprint(jobs: &[ClippedPrimitive], scale: f32) -> u64 {
+fn fingerprint(jobs: &[ClippedPrimitive], scale: f32) -> (u64, Option<u64>, egui::Rect) {
+    let mut logo = None;
+    let mut region = egui::Rect::NOTHING;
     let mut hash = DefaultHasher::new();
     hash.write_u32(scale.to_bits());
     for job in jobs {
         let Primitive::Mesh(mesh) = &job.primitive else {
             continue;
         };
-        mesh.texture_id.hash(&mut hash);
+        // Only the blink texture changes during idle animation. Keep all
+        // geometry, clipping and other texture IDs in the main fingerprint.
+        match mesh.texture_id {
+            TextureId::User(id) if logo.is_none() && crate::motion::is_pose(id) => {
+                logo = Some(id);
+                TextureId::User(u64::MAX).hash(&mut hash);
+                for v in &mesh.vertices {
+                    region.extend_with(v.pos);
+                }
+            }
+            other => other.hash(&mut hash),
+        }
         for p in [job.clip_rect.min, job.clip_rect.max] {
             hash.write_u32(p.x.to_bits());
             hash.write_u32(p.y.to_bits());
@@ -132,7 +145,7 @@ fn fingerprint(jobs: &[ClippedPrimitive], scale: f32) -> u64 {
             hash.write_u32(u32::from_ne_bytes(v.color.to_array()));
         }
     }
-    hash.finish()
+    (hash.finish(), logo, region)
 }
 impl Canvas {
     // Hidden windows may not receive another WM_PAINT before restoration.
@@ -195,20 +208,32 @@ impl Canvas {
             self.pixels = FrameBuffer::default();
             self.last_frame = None;
         } else {
-            let frame = fingerprint(jobs, scale);
-            if self.last_frame == Some(frame)
-                && self.width == w
+            let (frame, logo, region) = fingerprint(jobs, scale);
+            let partial = self.width == w
                 && self.height == h
                 && textures.free.is_empty()
-            {
+                && self.last_frame.is_some_and(|(old, _)| old == frame);
+            if partial && self.last_frame == Some((frame, logo)) {
                 return;
             }
-            self.last_frame = Some(frame);
+            self.last_frame = Some((frame, logo));
             self.width = w;
             self.height = h;
             // A top-down 24-bit DIB does not need a fourth byte per pixel.
             let stride = w.next_multiple_of(4);
-            self.pixels.clear_or_resize(stride * h);
+            let dirty = if partial && logo.is_some() && region.is_positive() {
+                let left = w.min((region.min.x * scale).floor() as usize);
+                let right = w.min((region.max.x * scale).ceil() as usize);
+                let top = h.min((region.min.y * scale).floor() as usize);
+                let bottom = h.min((region.max.y * scale).ceil() as usize);
+                for y in top..bottom {
+                    self.pixels[y * stride + left..y * stride + right].fill([0; 3]);
+                }
+                [left, top, right, bottom]
+            } else {
+                self.pixels.clear_or_resize(stride * h);
+                [0, 0, w, h]
+            };
             for job in jobs {
                 let Primitive::Mesh(mesh) = &job.primitive else {
                     continue;
@@ -218,7 +243,15 @@ impl Canvas {
                 let x1 = w.min((rect.max.x * scale).round() as usize);
                 let y0 = (rect.min.y * scale).round() as usize;
                 let y1 = h.min((rect.max.y * scale).round() as usize);
-                let clip = [x0, y0, x1, y1];
+                let clip = [
+                    x0.max(dirty[0]),
+                    y0.max(dirty[1]),
+                    x1.min(dirty[2]),
+                    y1.min(dirty[3]),
+                ];
+                if clip[0] >= clip[2] || clip[1] >= clip[3] {
+                    continue;
+                }
                 let dst = &mut *self.pixels;
                 match mesh.texture_id {
                     TextureId::User(i) => {
@@ -412,6 +445,28 @@ fn triangle<T: Pixel>(
 mod compact_tests {
     use super::*;
 
+    #[test]
+    fn blink_matches_full_frame() {
+        let mut cached = Canvas::default();
+        for scale in [0.75, 1., 1.5] {
+            for id in [20, 23, 30, 25, 20, 50, 60, 50] {
+                let mut mesh = egui::Mesh::with_texture(TextureId::User(id));
+                mesh.add_rect_with_uv(
+                    egui::Rect::from_min_size(egui::pos2(12.3, 7.1), egui::vec2(44., 44.)),
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+                let jobs = [ClippedPrimitive {
+                    clip_rect: egui::Rect::EVERYTHING,
+                    primitive: Primitive::Mesh(mesh),
+                }];
+                cached.render(&jobs, Default::default(), scale, 96, 96);
+                let mut full = Canvas::default();
+                full.render(&jobs, Default::default(), scale, 96, 96);
+                assert!(cached.snapshot().pixels == full.snapshot().pixels);
+            }
+        }
+    }
     #[test]
     fn backgrounds_match_decoded_png() {
         for (data, file) in SCENES.iter().zip(["passage", "base", "winter"]) {

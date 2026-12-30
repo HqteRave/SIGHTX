@@ -178,3 +178,23 @@ fn roundtrip() {
     }
     assert!(decode("SX1-xyz").is_none());
 }
+
+#[test]
+fn share_color_and_smooth_alpha() {
+    let mut d = crate::editor::Draft::sized(32);
+    let mut example = Sight::standard(1);
+    example.thick = 8;
+    example.color = "#36e7ff".into();
+    let code = encode(&example).unwrap();
+    assert_eq!(decode(&code), Some(example));
+    println!("cyan dot {code}");
+    d.diameter = 16;
+    d.stamp(image::Rgba([10, 224, 255, 255]));
+    let dot = d.result(&Sight::default()).unwrap();
+    assert_eq!(decode(&encode(&dot).unwrap()), Some(dot));
+    d.image[(0, 0)] = image::Rgba([250, 25, 10, 255]);
+    let matrix = d.result(&Sight::default()).unwrap();
+    assert_eq!(matrix.preset, "matrix");
+    let restored = decode(&encode(&matrix).unwrap()).unwrap();
+    assert_eq!(crate::editor::Draft::open(restored).image, d.image);
+}

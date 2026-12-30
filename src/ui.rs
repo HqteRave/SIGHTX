@@ -102,15 +102,22 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
     let a = click(u, rect);
     let hint = match t {
         "20" | "32" | "64" => "Создать новый квадратный холст",
+        _ if t.starts_with("ОБНОВИТЬ  v") || t.starts_with("ПОВТОРИТЬ  v") => {
+            "Скачать, проверить и перезапустить SIGHTX. Эскизы сохранятся в библиотеке"
+        }
         "КОПИРОВАТЬ" => "Скопировать код текущего прицела",
         "ВСТАВИТЬ" => "Применить прицел из кода в буфере обмена",
         "ОБВОДКА  >" => "Толщина, цвет и прозрачность контура",
         "X" => "Закрыть окно по настройке трея",
+        "-" if rect.top() > 600. => "Уменьшить диаметр точки",
+        "+" if rect.top() > 600. => "Увеличить диаметр точки",
         "-" => "Свернуть на панель задач",
+        "ПРИМЕНИТЬ" if rect.top() == 570. => "Подтвердить выбор цвета",
         "ПРИМЕНИТЬ" => "Выбрать рисунок и добавить его в библиотеку",
         "ОЧИСТИТЬ" => "Очистить текущий эскиз. Действие можно отменить",
         "ВЕРНУТЬ НАЗАД" => "Отменить последний мазок вместе с отражениями",
         "БИБЛИОТЕКА" => "Стандартные, сохранённые и избранные прицелы",
+        "ТОЧКА" => "Добавить круглую точку в центр. Минус и плюс меняют диаметр",
         "ИМПОРТ PNG" => "Выберите PNG или перетащите файл в окно",
         "ИМПОРТ JSON" => "Объединить с библиотекой. Имеющиеся рисунки сохранятся",
         "ЭКСПОРТ JSON" => "Сохранить прицелы, имена, избранное и порядок одним файлом",
@@ -120,7 +127,8 @@ fn button(u: &Ui, rect: Rect, t: &str, active: bool) -> bool {
         "ПО Y" => "Отразить сверху вниз",
         "<" | ">" if rect.top() < 150. => "Листайте фоны. Можно нажать на сам предпросмотр",
         "<" | ">" => "Переключить страницу",
-        "ОРИГИНАЛ" => "Вернуть исходные цвета PNG",
+        "ОРИГИНАЛ" => "Вернуть исходные цвета рисунка",
+        "СВОЙ ЦВЕТ" if rect.top() > 600. => "Выбрать цвет кисти по палитре или HEX",
         "СВОЙ ЦВЕТ" => "Выбрать цвет прицела по палитре или HEX",
         "1:1" => "Использовать исходный размер изображения",
         "НОВЫЙ 20 X 20" => "Создать пустой эскиз, сохранив предыдущий",
@@ -215,12 +223,33 @@ fn led(u: &Ui, light: &TextureHandle, x: f32, y: f32, on: bool) {
         u.painter().circle_filled(center, 3., g(70));
     }
 }
+// Trim symmetric transparent margins without shifting or scaling the sight.
+pub(super) fn preview_image(s: &Sight) -> ColorImage {
+    let image = s.render();
+    let mid = crate::model::MID;
+    let radius =
+        crate::model::ink_bounds(image.as_raw(), image.width()).map_or(0, |(x, y, w, h)| {
+            [x, y, x + w - 1, y + h - 1]
+                .into_iter()
+                .map(|v| v.abs_diff(mid))
+                .max()
+                .unwrap()
+        });
+    let size = 2 * radius + 1;
+    let mut pixels = Vec::with_capacity((size * size) as usize);
+    for y in mid - radius..=mid + radius {
+        for x in mid - radius..=mid + radius {
+            let [r, g, b, a] = image[(x, y)].0;
+            pixels.push(Color32::from_rgba_unmultiplied(r, g, b, a));
+        }
+    }
+    ColorImage {
+        size: [size as usize; 2],
+        pixels,
+    }
+}
 pub fn texture(ctx: &Context, c: &Config) -> TextureHandle {
-    ctx.load_texture(
-        "cross",
-        ColorImage::from_rgba_unmultiplied(crate::model::TEXTURE_SIZE, c.render().as_raw()),
-        TextureOptions::NEAREST,
-    )
+    ctx.load_texture("cross", preview_image(&c.sight), TextureOptions::NEAREST)
 }
 pub fn icons(ctx: &Context, c: &Config) -> Vec<TextureHandle> {
     c.recent
@@ -377,7 +406,11 @@ impl Studio {
         );
         u.painter()
             .rect_filled(r(19. + tab * at, 119., tab - 36., 2.), 0., color);
-        if self.page != 0 && self.palette.is_some() {
+        if self
+            .palette
+            .as_ref()
+            .is_some_and(|p| self.page != usize::from(p.brush))
+        {
             self.refresh_preview();
             self.fx.edge_color = false;
         }
@@ -433,14 +466,85 @@ impl Studio {
             95,
             Align2::LEFT_CENTER,
         );
+        if let Some(until) = self.updates.completed_until.take() {
+            if let Some(delay) = until.checked_duration_since(std::time::Instant::now()) {
+                self.updates.completed_until = Some(until);
+                u.ctx().request_repaint_after(delay);
+                text(
+                    u,
+                    width - 212.,
+                    height - 17.,
+                    "ОБНОВЛЕНО",
+                    8.,
+                    230,
+                    Align2::LEFT_CENTER,
+                );
+                text(
+                    u,
+                    width - 17.,
+                    height - 17.,
+                    "100%",
+                    8.,
+                    255,
+                    Align2::RIGHT_CENTER,
+                );
+                u.painter()
+                    .rect_filled(r(width - 212., height - 8., 195., 3.), 0., color);
+                return;
+            }
+        }
         if let Some(tag) = &self.updates.newer {
-            if button(
-                u,
-                r(width - 212., height - 25., 195., 20.),
-                &format!("ОБНОВИТЬ  {tag}"),
-                true,
-            ) {
-                crate::updates::open();
+            let rect = r(width - 212., height - 25., 195., 20.);
+            if let Some(percent) = self.updates.progress {
+                let title = match percent {
+                    0 => "ПОДКЛЮЧЕНИЕ",
+                    98 => "ПРОВЕРКА",
+                    99.. => "УСТАНОВКА",
+                    _ => "ЗАГРУЗКА",
+                };
+                text(
+                    u,
+                    rect.left(),
+                    height - 17.,
+                    title,
+                    8.,
+                    220,
+                    Align2::LEFT_CENTER,
+                );
+                text(
+                    u,
+                    rect.right(),
+                    height - 17.,
+                    &format!("{percent}%"),
+                    8.,
+                    255,
+                    Align2::RIGHT_CENTER,
+                );
+                let track = r(rect.left(), height - 8., rect.width(), 3.);
+                u.painter().rect_filled(track, 0., g(48));
+                u.painter().rect_filled(
+                    r(
+                        track.left(),
+                        track.top(),
+                        track.width() * percent as f32 / 100.,
+                        3.,
+                    ),
+                    0.,
+                    color,
+                );
+            } else {
+                let title = if let Some(reason) = self.updates.error {
+                    if self.status == "ГОТОВО" {
+                        self.status = reason;
+                    }
+                    format!("ПОВТОРИТЬ  {tag}")
+                } else {
+                    format!("ОБНОВИТЬ  {tag}")
+                };
+                if button(u, rect, &title, true) {
+                    self.status = "ГОТОВО";
+                    self.updates.download(self.ctx.clone());
+                }
             }
             return;
         }
@@ -640,13 +744,15 @@ impl Studio {
         }
         let center = area.center();
 
+        let diameter = self.preview.size()[0] as f32;
+        let center_pixel = (diameter - 1.) * 0.5;
         let origin = pos2(
-            ((center.x * p).round() - crate::model::MID as f32) / p,
-            ((center.y * p).round() - crate::model::MID as f32) / p,
+            ((center.x * p).round() - center_pixel) / p,
+            ((center.y * p).round() - center_pixel) / p,
         );
         u.painter().image(
             self.preview.id(),
-            Rect::from_min_size(origin, Vec2::splat(crate::model::N as f32) / p),
+            Rect::from_min_size(origin, Vec2::splat(diameter) / p),
             r(0., 0., 1., 1.),
             Color32::WHITE,
         );
@@ -685,11 +791,28 @@ impl Studio {
         .copied()
         .enumerate()
         {
-            let y = 355. + i as f32 * 22.;
+            let is_dot = self.c.preset == "dot";
+            if is_dot && (i == 1 || i == 2) {
+                continue;
+            }
+            let y = 355.
+                + if is_dot && i == 3 {
+                    22.
+                } else {
+                    i as f32 * 22.
+                };
+            let (name, lo, hi) = if is_dot && i == 0 {
+                ("ДИАМЕТР (PX)", 1, crate::model::MAX_DOT)
+            } else {
+                (name, lo, hi)
+            };
             let mut v = [self.c.size, self.c.thick, self.c.gap, self.c.alpha as i32][i];
+            if is_dot && i == 0 {
+                v = self.c.thick;
+            }
             let enabled = match self.c.preset.as_str() {
                 "circle" => i != 2,
-                "dot" => i == 1 || i == 3,
+                "dot" => i == 0 || i == 3,
                 "png" | "matrix" | "custom" => i == 0 || i == 3,
                 _ => true,
             };
@@ -706,6 +829,7 @@ impl Studio {
                             + (((pos.x - 141.) / 265.).clamp(0., 1.) * (hi - lo) as f32).round()
                                 as i32;
                         match i {
+                            0 if is_dot => self.c.thick = v,
                             0 => self.c.size = v,
                             1 => self.c.thick = v,
                             2 => self.c.gap = v,
@@ -735,6 +859,19 @@ impl Studio {
                 if enabled { 235 } else { 100 },
                 Align2::RIGHT_CENTER,
             )
+        }
+        if self.c.preset == "dot" {
+            for (i, diameter) in [2, 4, 6, 8, 12, 16, 24, 32].into_iter().enumerate() {
+                if button(
+                    u,
+                    r(17. + 55. * i as f32, 397., 51., 27.),
+                    &diameter.to_string(),
+                    self.c.thick == diameter,
+                ) {
+                    self.c.thick = diameter;
+                    changed = true;
+                }
+            }
         }
         label(u, 17., 446., "03 / ЦВЕТ");
         let bitmap = matches!(self.c.preset.as_str(), "png" | "matrix");
@@ -782,12 +919,12 @@ impl Studio {
             self.c.outline = !self.c.outline;
             changed = true
         }
-        label(u, 133., 524., "ТОЧКА В ЦЕНТРЕ");
-        if toggle(u, 254., 524., self.c.dot)
-            && !matches!(self.c.preset.as_str(), "png" | "matrix" | "custom" | "dot")
-        {
-            self.c.dot = !self.c.dot;
-            changed = true
+        if !matches!(self.c.preset.as_str(), "png" | "matrix" | "custom" | "dot") {
+            label(u, 133., 524., "ТОЧКА В ЦЕНТРЕ");
+            if toggle(u, 254., 524., self.c.dot) {
+                self.c.dot = !self.c.dot;
+                changed = true;
+            }
         }
         if button(u, r(310., 511., 143., 25.), "ОБВОДКА  >", false) {
             self.fx.edge = true;
@@ -1012,7 +1149,80 @@ impl Studio {
             }
         }
     }
+    fn brush_controls(&mut self, u: &mut Ui) {
+        let pen = self.draft.ink(&self.c.sight);
+        let [red, green, blue, _] = pen.0;
+        for (i, rgb) in [
+            [255, 255, 255],
+            [54, 231, 255],
+            [255, 69, 69],
+            [255, 223, 69],
+            [199, 125, 255],
+            [0, 0, 0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rect = r(17. + i as f32 * 25., 611., 21., 21.);
+            let selected = pen.0[..3] == rgb;
+            panel(u, rect, 8, if selected { 255 } else { 72 });
+            u.painter().rect_filled(
+                rect.shrink(3.),
+                0.,
+                Color32::from_rgb(rgb[0], rgb[1], rgb[2]),
+            );
+            selection(u, rect, selected);
+            if click(u, rect).clicked() {
+                self.draft.brush = Some(image::Rgba([rgb[0], rgb[1], rgb[2], 255]));
+                self.ctx.request_repaint();
+            }
+        }
+        if button(u, r(171., 609., 102., 25.), "СВОЙ ЦВЕТ", false) {
+            let mut p = Palette::new(&self.ctx, &format!("#{red:02x}{green:02x}{blue:02x}"));
+            p.brush = true;
+            self.palette = Some(p);
+            self.ctx.request_repaint();
+        }
+        u.painter().rect_filled(
+            r(173., 631., 98., 2.),
+            0.,
+            Color32::from_rgb(red, green, blue),
+        );
+        if button(u, r(284., 609., 76., 25.), "ТОЧКА", false) {
+            self.draft.stamp(pen);
+            self.ctx.request_repaint();
+        }
+        for (x, delta, title) in [(366., -1, "-"), (436., 1, "+")] {
+            if button(u, r(x, 609., 23., 25.), title, false) {
+                self.draft.resize_dot(delta);
+                self.ctx.request_repaint();
+            }
+        }
+        text(
+            u,
+            412.,
+            622.,
+            &format!("{} px", self.draft.diameter),
+            8.,
+            220,
+            Align2::CENTER_CENTER,
+        );
+    }
     fn edit(&mut self, u: &mut Ui) {
+        if self.palette.is_some() {
+            if let Some(tex) = &self.board_tex {
+                u.painter().image(
+                    tex.id(),
+                    r(17., 142., 164., 164.),
+                    r(0., 0., 1., 1.),
+                    Color32::WHITE,
+                );
+            }
+            label(u, 202., 192., "ЦВЕТ НОВЫХ ШТРИХОВ");
+            label(u, 202., 218., "ГОТОВЫЙ РИСУНОК СОХРАНИТ ЦВЕТА");
+            self.palette_view(u);
+            return;
+        }
         let side = self.draft.image.width() as usize;
         label(u, 17., 143., &format!("РЕДАКТОР / СЕТКА {side} X {side}"));
         label(u, 275., 143., "СИММЕТРИЯ");
@@ -1082,22 +1292,27 @@ impl Studio {
         } else {
             self.draft.end()
         }
-        let mut pixels = Vec::with_capacity(side * side);
-        for (x, y, p) in self.draft.image.enumerate_pixels() {
-            let [red, green, blue, alpha] = self.draft.pixel(*p, &self.c.sight).0;
-            let background = if (x + y) % 2 == 0 { 18 } else { 26 };
-            let blend =
-                |v: u8| ((v as u16 * alpha as u16 + background * (255 - alpha as u16)) / 255) as u8;
-            pixels.push(Color32::from_rgb(blend(red), blend(green), blend(blue)));
-        }
-        let image = ColorImage {
-            size: [side, side],
-            pixels,
-        };
-        if let Some(tex) = self.board_tex.as_mut() {
-            tex.set(image, TextureOptions::NEAREST)
-        } else {
-            self.board_tex = Some(u.ctx().load_texture("grid", image, TextureOptions::NEAREST))
+        // Zoom, pointer motion and UI animations reuse the same cell texture.
+        if self.board_tex.is_none() || self.draft.changed {
+            self.draft.changed = false;
+            let mut pixels = Vec::with_capacity(side * side);
+            for (x, y, p) in self.draft.image.enumerate_pixels() {
+                let [red, green, blue, alpha] = p.0;
+                let background = if (x + y) % 2 == 0 { 18 } else { 26 };
+                let blend = |v: u8| {
+                    ((v as u16 * alpha as u16 + background * (255 - alpha as u16)) / 255) as u8
+                };
+                pixels.push(Color32::from_rgb(blend(red), blend(green), blend(blue)));
+            }
+            let image = ColorImage {
+                size: [side, side],
+                pixels,
+            };
+            if let Some(tex) = self.board_tex.as_mut() {
+                tex.set(image, TextureOptions::NEAREST)
+            } else {
+                self.board_tex = Some(u.ctx().load_texture("grid", image, TextureOptions::NEAREST))
+            }
         }
         u.painter().image(
             self.board_tex.as_ref().unwrap().id(),
@@ -1143,7 +1358,7 @@ impl Studio {
             text(u, 487., y, key, 8., 238, Align2::CENTER_CENTER);
             text(u, 512., y, action, 7., 181, Align2::LEFT_CENTER);
         }
-        panel(u, r(471., 230., 104., 1.), 42, 0);
+        text(u, 471., 229., "Колесо — зум", 7., 156, Align2::LEFT_CENTER);
         if button(u, r(471., 248., 104., 27.), "ОЧИСТИТЬ", false) {
             self.draft.clear()
         }
@@ -1154,15 +1369,7 @@ impl Studio {
             self.apply_grid()
         }
         self.sketch_list(u);
-        text(
-            u,
-            17.,
-            622.,
-            "Колесо — масштаб   Зажми колесо — перемещение",
-            8.,
-            160,
-            Align2::LEFT_CENTER,
-        );
+        self.brush_controls(u);
         if button(
             u,
             r(471., 609., 104., 24.),

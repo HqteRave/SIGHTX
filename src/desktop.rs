@@ -50,6 +50,8 @@ use winit::{
 };
 
 struct Desktop {
+    restart: Option<crate::updates::Restart>,
+    notes: Option<String>,
     ctx: Context,
     session: PathBuf,
     smoke: bool,
@@ -154,7 +156,10 @@ fn set_icons(window: &Window) {
         }
     }
 }
-pub fn run(session: PathBuf, smoke: bool) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run(
+    session: PathBuf,
+    smoke: bool,
+) -> Result<Option<crate::updates::Restart>, Box<dyn std::error::Error>> {
     let events = EventLoop::<Instant>::with_user_event().build()?;
     let proxy = events.create_proxy();
     let ctx = Context::default();
@@ -166,6 +171,13 @@ pub fn run(session: PathBuf, smoke: bool) -> Result<(), Box<dyn std::error::Erro
         }
     });
     let mut app = Desktop {
+        restart: None,
+        notes: std::env::args_os()
+            .nth(1)
+            .filter(|arg| arg == "--sightx-updated")
+            .and_then(|_| std::env::args_os().nth(2))
+            .and_then(|arg| arg.into_string().ok())
+            .filter(|tag| !smoke && tag == concat!("v", env!("CARGO_PKG_VERSION"))),
         session,
         smoke,
         ctx,
@@ -177,7 +189,7 @@ pub fn run(session: PathBuf, smoke: bool) -> Result<(), Box<dyn std::error::Erro
         pending: None,
     };
     events.run_app(&mut app)?;
-    Ok(())
+    Ok(app.restart)
 }
 impl ApplicationHandler<Instant> for Desktop {
     fn resumed(&mut self, events: &ActiveEventLoop) {
@@ -306,6 +318,10 @@ impl ApplicationHandler<Instant> for Desktop {
             ctx.set_fonts(Studio::editor_fonts());
             studio.fonts_parked = false;
         }
+        if visible && self.notes.is_some() {
+            studio.updates.completed_until =
+                Some(Instant::now() + std::time::Duration::from_secs(3));
+        }
         let output = ctx.run(input, |ctx| studio.update(ctx, visible));
         if !self.smoke && had_tray != studio.c.close_to_tray {
             if !studio.c.close_to_tray {
@@ -330,7 +346,24 @@ impl ApplicationHandler<Instant> for Desktop {
             size.height as usize,
         );
         if visible {
-            self.canvas.present(hwnd(w))
+            self.canvas.present(hwnd(w));
+            if let Some(tag) = self.notes.take() {
+                std::thread::spawn(move || crate::updates::open_release(&tag));
+            }
+        }
+        if let Some(package) = studio.updates.take_package() {
+            match studio.install_update(package) {
+                Ok(restart) => {
+                    self.restart = Some(restart);
+                    crate::tray::remove(hwnd(w));
+                    events.exit();
+                    return;
+                }
+                Err(reason) => {
+                    studio.updates.fail(reason);
+                    w.request_redraw();
+                }
+            }
         }
         for cmd in output
             .viewport_output
