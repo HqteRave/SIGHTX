@@ -141,6 +141,14 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 
 **Знаешь, как помочь с цифровой подписью или разобраться в срабатываниях?** Напиши мне в [Telegram @hqterave](https://t.me/hqterave) или в Discord — `hqterave`.
 
+#### Проверка тестовой сборки без автоустановки
+
+В тестовой версии кнопка «Обновить» открывает GitHub в браузере. Программа сама не скачивает и не заменяет EXE. На момент проверки файл отметили **2 из 69 движков** — Microsoft и SecureAge. В опубликованной версии 0.9.0 вторым движком был CrowdStrike Falcon. По этим результатам установить причину срабатываний нельзя.
+
+[![VirusTotal — тестовая сборка без автоустановки, 2 из 69](docs/0.9.0/virustotal-manual-test.png)](https://www.virustotal.com/gui/file/e74cac0dfb27ac3f37d3a1563b2e29a21b86c6195e382f312b5b3a397da23b20)
+
+**Файл на скриншоте** — `SIGHTX-0.9.0-manual-update-test.exe`. В релизе на GitHub остаётся другая сборка.
+
 <details>
 <summary>Архив проверки VirusTotal для 0.7.0</summary>
 
