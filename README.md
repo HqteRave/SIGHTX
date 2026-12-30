@@ -11,25 +11,40 @@
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4?style=for-the-badge&labelColor=292929)](#первый-запуск "Windows x64")
 [![Написано на Rust](https://img.shields.io/badge/Made_with-Rust-ce422b?style=for-the-badge&logo=rust&logoColor=white&labelColor=292929)](#сборка "Написано на Rust")
 
-[**Скачать SIGHTX 0.9.0 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SIGHTX-0.9.0-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases)
-
 </div>
 
-SIGHTX показывает прицел по центру выбранного монитора поверх игры. Выбери один из шести готовых прицелов, нарисуй свой по пикселям или загрузи PNG с прозрачным фоном.
+SIGHTX показывает прицел поверх игры. Выбери готовый, нарисуй свой или загрузи PNG.
 
-[SHA-256 версии 0.9.0](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SHA256SUMS.txt) · [Проверки Defender и VirusTotal](#virustotal)
+<p align="center">
+<img src="docs/0.9.0/dot.png" width="40%" alt="Голубая точка диаметром 8 пикселей на игровом фоне">
+<img src="docs/0.9.0/editor.png" width="51%" alt="Разноцветный прицел в редакторе SIGHTX">
+</p>
+
+<a id="virustotal"></a>
+
+**Проверка 0.9.0.** На [VirusTotal](https://www.virustotal.com/gui/file/b8ae25623bb334edddbd8c3790f663d1b8f438147cda9b4728f1ca55f776330e) Microsoft и CrowdStrike Falcon отметили EXE как вредоносный **(2 из 69)**. Локальный Defender за 63 секунды без сети угроз не обнаружил. Причина расхождения неизвестна. Пока рекомендую отложить запуск.
+
+| VirusTotal · 0.9.0 | Defender · 0.9.0 | Defender · 0.8.0 |
+|:---:|:---:|:---:|
+| ![2 из 69](docs/0.9.0/virustotal-release.png) | ![0 обнаружений](docs/0.9.0/result-0.9.0.png) | ![0 обнаружений](docs/0.9.0/result-0.8.0.png) |
+
+<details>
+<summary>Условия проверки и цифровая подпись</summary>
+
+Обе версии запускали по 63 секунды на одном снимке Windows 11 в VirtualBox. Защита Defender работала с базами `1.469.41.0`. Сеть была отключена. Проверили 27 файлов Rust и контрольные суммы 95 зависимостей. Это не гарантирует безопасность EXE.
+
+Подписать EXE пока нет возможности. Связь срабатываний с отсутствием подписи не подтверждена. Если знаешь, как помочь, напиши в [Telegram](https://t.me/hqterave) или Discord — `hqterave`.
+
+</details>
+
+[**Скачать SIGHTX 0.9.0 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SIGHTX-0.9.0-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SHA256SUMS.txt)
 
 ## Первый запуск
 
-1. Перед запуском прочитай [результаты проверки 0.9.0](#virustotal). У SIGHTX нет установщика. Для запуска может потребоваться [Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+1. Если Windows не находит `VCRUNTIME140.dll`, понадобится [Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 2. В **Настройках** выбери монитор, на котором играешь.
 3. На вкладке **Прицел** открой **Библиотеку** и выбери прицел. Настрой размер, цвет и обводку. Нажимай стрелки над предпросмотром, чтобы сменить фон.
 4. Переключись в игру. Клавиша **F8** скрывает и возвращает прицел.
-
-<div align="center">
-<img src="docs/sight.png" width="38%" alt="Настройка прицела с предпросмотром на игровом фоне">
-<img src="docs/editor.png" width="48%" alt="Рисование того же прицела в пиксельном редакторе">
-</div>
 
 ## Горячие клавиши
 
@@ -127,52 +142,6 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 Для игровых фонов использованы фрагменты скриншотов STALZONE. Права на игровые материалы принадлежат их правообладателям.
 
 Код SIGHTX распространяется по [MIT](LICENSE). Шрифт Press Start 2P распространяется по [SIL Open Font License 1.1](assets/pressstart2p.txt).
-
-<a id="virustotal"></a>
-
-### Цифровая подпись и проверка SIGHTX 0.9.0
-
-> [!WARNING]
-> При проверке [SIGHTX 0.9.0 на VirusTotal](https://www.virustotal.com/gui/file/b8ae25623bb334edddbd8c3790f663d1b8f438147cda9b4728f1ca55f776330e) **2 из 69 движков** отметили текущий EXE как вредоносный — Microsoft и CrowdStrike Falcon. Пока причина не выяснена, рекомендую отложить запуск программы.
-
-У меня пока нет возможности подписать EXE цифровой подписью. Связь между отсутствием подписи и этими срабатываниями не подтверждена.
-
-Мы проверили все 27 файлов Rust в [исходном коде этой сборки](https://github.com/HqteRave/SIGHTX/tree/297da9e4d1b6fcdf4ae83de29f42a3c68b625ade) средствами статического анализа и сверили контрольные суммы 95 зависимостей. При разборе кода мы не нашли признаков кражи данных или отправки нажатий клавиш на сервер. Такая проверка не гарантирует безопасность готового EXE.
-
-**Знаешь, как помочь с цифровой подписью или разобраться в срабатываниях?** Напиши мне в [Telegram @hqterave](https://t.me/hqterave) или в Discord — `hqterave`.
-
-#### Проверка в чистой Windows 11
-
-Проверили оба релизных EXE в VirtualBox. Перед каждым запуском восстанавливали один и тот же снимок Windows 11 Enterprise LTSC 24H2. **Локальный Microsoft Defender не зарегистрировал угроз в обоих прогонах.** Защита в реальном времени была включена, версия баз — `1.469.41.0`.
-
-| Что проверили | 0.8.0 | 0.9.0 |
-|---|:---:|:---:|
-| Обнаружения Defender за время проверки | 0 | 0 |
-| Прицел скрывается и возвращается по F8 | Да | Да |
-| Программа сама добавилась в автозапуск | Нет | Нет |
-| EXE изменился после запуска | Нет | Нет |
-| Процессы SIGHTX после закрытия | 0 | 0 |
-
-Каждая версия работала 63 секунды с правами администратора. Сеть была отключена, поэтому мы не проверяли облачный анализ и скачивание обновлений. Результат не объясняет срабатывания VirusTotal и не гарантирует безопасность EXE.
-
-**Если Windows сообщает, что не найдена `VCRUNTIME140.dll`**, обеим версиям нужен [Microsoft Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe). На чистой системе мы воспроизвели эту ошибку в обеих версиях. После установки пакета обе запустились.
-
-<details>
-<summary>Скриншоты проверки Defender и VirusTotal</summary>
-
-**SIGHTX 0.8.0 · Microsoft Defender**
-
-![Итог проверки 0.8.0 в Windows 11](docs/0.9.0/result-0.8.0.png)
-
-**SIGHTX 0.9.0 · Microsoft Defender**
-
-![Итог проверки 0.9.0 в Windows 11](docs/0.9.0/result-0.9.0.png)
-
-**SIGHTX 0.9.0 · VirusTotal**
-
-[![VirusTotal — Microsoft и CrowdStrike Falcon, 2 из 69](docs/0.9.0/virustotal-release.png)](https://www.virustotal.com/gui/file/b8ae25623bb334edddbd8c3790f663d1b8f438147cda9b4728f1ca55f776330e)
-
-</details>
 
 <details>
 <summary>Архив проверки VirusTotal для 0.7.0</summary>
