@@ -37,7 +37,7 @@ SIGHTX показывает прицел поверх игры. Выбери г�
 
 </details>
 
-[**Скачать SIGHTX 0.9.0 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SIGHTX-0.9.0-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SHA256SUMS.txt)
+[**Скачать SIGHTX 0.9.0 для Windows x64**](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SIGHTX-0.9.0-x64.exe) · [Все релизы](https://github.com/HqteRave/SIGHTX/releases) · [SHA-256](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SHA256SUMS.txt) · [Архив проверок](#архив-проверок)
 
 ## Первый запуск
 
@@ -145,8 +145,28 @@ cargo +stable-x86_64-pc-windows-gnu test --release --locked -- --test-threads=1
 
 Код SIGHTX распространяется по [MIT](LICENSE). Шрифт Press Start 2P распространяется по [SIL Open Font License 1.1](assets/pressstart2p.txt).
 
+## Архив проверок
+
 <details>
-<summary>Архив проверки VirusTotal для 0.7.0</summary>
+<summary>0.9.0 · VirusTotal — 2 из 69 · Локальный Defender — 0 обнаружений</summary>
+
+В сохранённом отчёте VirusTotal **Microsoft и CrowdStrike Falcon** отметили `SIGHTX-0.9.0-x64.exe` как вредоносный. При запуске того же файла в виртуальной машине с Windows 11 без доступа к сети Microsoft Defender за 63 секунды не обнаружил угроз. Версия антивирусных баз — `1.469.41.0`.
+
+Причина расхождения неизвестна. Локальная проверка не гарантирует безопасность файла. **Пока рекомендую отложить запуск.**
+
+[Отчёт VirusTotal](https://www.virustotal.com/gui/file/b8ae25623bb334edddbd8c3790f663d1b8f438147cda9b4728f1ca55f776330e) · [Снимок отчёта](docs/0.9.0/virustotal-release.png) · [Результат Defender](docs/0.9.0/result-0.9.0.png) · [Контрольная сумма релиза](https://github.com/HqteRave/SIGHTX/releases/download/v0.9.0/SHA256SUMS.txt)
+
+Под номером 0.9.0 выходили две сборки. Результаты выше относятся только ко второй.
+
+| Сборка | SHA-256 |
+| --- | --- |
+| Вторая, из [релиза 0.9.0](https://github.com/HqteRave/SIGHTX/releases/tag/v0.9.0) | `b8ae25623bb334edddbd8c3790f663d1b8f438147cda9b4728f1ca55f776330e` |
+| Первая | `b402262d472838c1a20de2aa9eaef3e50c55731abe4e69c9ac3262c88e587075` |
+
+</details>
+
+<details>
+<summary>0.7.0 · VirusTotal — 0 из 54</summary>
 
 На момент проверки **ни один из 54 антивирусных движков** не отметил файл `SIGHTX-0.7.0-x64.exe` как вредоносный. Результат относится только к этой сборке и не гарантирует полной безопасности.
 
